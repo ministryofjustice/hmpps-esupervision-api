@@ -237,7 +237,8 @@ class OffenderEligibilityRulesIT : IntegrationTestBase() {
 
   /**
    * The nightly sync has no practitioner answers, so it assumes everyone is on an accredited
-   * programme with no youth sentence or device restriction (see OffenderEligibilitySyncJob).
+   * programme with no youth sentence or device restriction (see OffenderEligibilitySyncJob). A
+   * decision that rests on those assumed answers is flagged, and the sync doesn't act on it.
    */
   @Nested
   inner class `The nightly sync's assumed answers` {
@@ -250,9 +251,19 @@ class OffenderEligibilityRulesIT : IntegrationTestBase() {
     }
 
     @Test
-    fun `judge Tier A or B as if on a programme`() {
+    fun `decide Tier A or B on the assumed programme answer, and say so`() {
       assertThat(decide(assumed(tierBNotOnProgramme))).isEqualTo(eligible("IN_EARLY_ENGAGEMENT"))
-      assertThat(decide(assumed(tierBNotOnProgramme.copy(inEarlyEngagement = true)))).isEqualTo(notEligible("IN_EARLY_ENGAGEMENT"))
+      // ESUP-2174: early engagement only rules out those on a programme, which we can't know here
+      val earlyEngagement = evaluate(assumed(tierBNotOnProgramme.copy(inEarlyEngagement = true)))
+      assertThat(earlyEngagement.outcome).isEqualTo(EligibilityCheckOutcome.INELIGIBLE)
+      assertThat(earlyEngagement.triggeredRuleCode).isEqualTo("IN_EARLY_ENGAGEMENT")
+      assertThat(earlyEngagement.triggeredRuleUsesManualAnswers).isTrue()
+    }
+
+    @Test
+    fun `don't flag decisions made from records alone`() {
+      assertThat(evaluate(assumed(tierC)).triggeredRuleUsesManualAnswers).isFalse()
+      assertThat(evaluate(assumed(tierBNotOnProgramme.copy(recalled = true))).triggeredRuleUsesManualAnswers).isFalse()
     }
   }
 
@@ -288,7 +299,15 @@ class OffenderEligibilityRulesIT : IntegrationTestBase() {
   private fun eligible(by: String) = Decided(EligibilityCheckOutcome.ELIGIBLE, by)
   private fun notEligible(by: String) = Decided(EligibilityCheckOutcome.INELIGIBLE, by)
 
-  private fun decide(person: Person): Decision {
+  private fun decide(person: Person): Decision = try {
+    val result = evaluate(person)
+    Decided(result.outcome, result.triggeredRuleCode)
+  } catch (e: CompletionException) {
+    val cause = e.cause
+    if (cause is EligibilityDataUnavailableException && cause.source == "MANUAL") NeedsAnswers else throw e
+  }
+
+  private fun evaluate(person: Person): EligibilityResult {
     val data: MutableMap<String, Map<String, Any?>> = mutableMapOf(
       "NDELIUS" to mapOf(
         "ACTIVE_EVENT" to (if (person.hasActiveSentence) "event 1" else null),
@@ -313,12 +332,6 @@ class OffenderEligibilityRulesIT : IntegrationTestBase() {
     }
     val cache = data.mapValues { CompletableFuture.completedFuture<Map<String, Any?>>(it.value) }
 
-    return try {
-      val result = engine.evaluate("X123456", DEFAULT_RULE_SET, cache).join()
-      Decided(result.outcome, result.triggeredRuleCode)
-    } catch (e: CompletionException) {
-      val cause = e.cause
-      if (cause is EligibilityDataUnavailableException && cause.source == "MANUAL") NeedsAnswers else throw e
-    }
+    return engine.evaluate("X123456", DEFAULT_RULE_SET, cache).join()
   }
 }

@@ -27,6 +27,12 @@ data class EligibilityResult(
    * A fragment of the message to be included in the notification for the practitioner.
    */
   val messageFragment: String? = null,
+  /**
+   * Whether the rule that produced the terminal decision reads a practitioner's answer (MANUAL source),
+   * either as its condition or as its applies-when guard. Callers that only have assumed answers (the
+   * nightly sync) must not act on such a decision.
+   */
+  val triggeredRuleUsesManualAnswers: Boolean = false,
 )
 
 /** Thrown when a rule's source data can't be fetched or is missing - the engine throws rather than
@@ -134,8 +140,8 @@ class EligibilityEvaluationEngine(
     return evaluateRule(rule, crn, fetchCache).thenCompose { (outcome, message) ->
       when (outcome) {
         EligibilityRuleOutcome.CONTINUE -> evaluateFrom(ruleSet, rules, index + 1, crn, fetchCache)
-        EligibilityRuleOutcome.ELIGIBLE -> CompletableFuture.completedFuture(EligibilityResult(EligibilityCheckOutcome.ELIGIBLE, message, rule.code, rule.deliusOutcomeCode, rule.ineligibilityAutoMessage))
-        EligibilityRuleOutcome.NOT_ELIGIBLE -> CompletableFuture.completedFuture(EligibilityResult(EligibilityCheckOutcome.INELIGIBLE, message, rule.code, rule.deliusOutcomeCode, rule.ineligibilityAutoMessage))
+        EligibilityRuleOutcome.ELIGIBLE -> CompletableFuture.completedFuture(EligibilityResult(EligibilityCheckOutcome.ELIGIBLE, message, rule.code, rule.deliusOutcomeCode, rule.ineligibilityAutoMessage, rule.usesManualAnswers()))
+        EligibilityRuleOutcome.NOT_ELIGIBLE -> CompletableFuture.completedFuture(EligibilityResult(EligibilityCheckOutcome.INELIGIBLE, message, rule.code, rule.deliusOutcomeCode, rule.ineligibilityAutoMessage, rule.usesManualAnswers()))
       }
     }
   }
@@ -235,7 +241,11 @@ class EligibilityEvaluationEngine(
     }
   }
 
+  private fun OffenderEligibilityRule.usesManualAnswers(): Boolean = source == MANUAL_SOURCE || appliesWhenSource == MANUAL_SOURCE
+
   companion object {
+    /** Practitioner-answered data points (setup checkboxes), see [ManualEligibilityDataProvider]. */
+    const val MANUAL_SOURCE = "MANUAL"
     const val DEFAULT_RULE_SET = "OFFENDER_ELIGIBILITY"
     const val PILOT_RULE_SET = "PILOT_2026_08"
   }
