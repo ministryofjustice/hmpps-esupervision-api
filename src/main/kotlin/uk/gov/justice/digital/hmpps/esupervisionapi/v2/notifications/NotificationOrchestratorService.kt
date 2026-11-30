@@ -40,6 +40,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.Period
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 // TODO: finalise the offender template
@@ -385,25 +386,13 @@ class NotificationOrchestratorService(
   }
 
   /** Notify the POP when their next check-in date or recurring frequency changes. */
-  fun sendCheckinScheduleChangedNotification(offender: Offender, frequencyChanged: Boolean) {
-    val contactDetails = try {
-      ndiliusApiClient.getContactDetailsStrict(offender.crn)
-    } catch (e: Exception) {
-      LOGGER.warn(
-        "Failed to fetch contact details to send check-in schedule change notification for offender {}: {}",
-        offender.crn,
-        PiiSanitizer.sanitizeException(e, offender.crn, offender.uuid),
-      )
-      return
-    }
-
-    if (contactDetails == null) {
-      LOGGER.warn("Skipping check-in schedule change notification for offender {}: contact details not found", offender.crn)
-      return
-    }
-
+  fun sendCheckinScheduleChangedNotification(
+    offender: Offender,
+    frequencyChanged: Boolean,
+    contactDetails: ContactDetails,
+    nextCheckinDate: LocalDate?,
+  ) {
     val adHocFrequencyChange = frequencyChanged && offender.mode == CheckinMode.AD_HOC
-    val nextCheckinDate = offender.firstCheckin
     if (nextCheckinDate == null && !adHocFrequencyChange) {
       LOGGER.warn("Skipping check-in schedule change notification for offender {}: next check-in date is not set", offender.crn)
       return
@@ -765,7 +754,7 @@ class NotificationOrchestratorService(
     private val NOTIFY_OUTCOME_UNKNOWN = NotifyOutcomeUnknown()
 
     // Match V1 date format: "Monday 15 January 2025"
-    private val DATE_FORMATTER = DateTimeFormatter.ofPattern("EEEE d LLLL yyyy")
+    private val DATE_FORMATTER = DateTimeFormatter.ofPattern("EEEE d LLLL yyyy", Locale.UK)
 
     private val QUESTIONS_REMINDER_FORMATTER = DateTimeFormatter.ofPattern("d LLLL yyyy")
 

@@ -200,7 +200,7 @@ class NotificationOrchestratorServiceTest {
     frequency: String,
   ) {
     val offender = createOffender().apply {
-      firstCheckin = LocalDate.of(2025, 12, 17)
+      firstCheckin = LocalDate.of(2025, 12, 10)
       checkinInterval = interval.duration
       contactPreference = ContactPreference.EMAIL
     }
@@ -216,13 +216,12 @@ class NotificationOrchestratorServiceTest {
       createdAt = clock.instant(),
     )
     val recipient = "john.smith@example.com"
-    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(contactDetails)
     whenever(notificationPersistence.buildOffenderNotifications(any(), any(), any(), any(), any()))
       .thenReturn(listOf(NotificationWithRecipient(notification, recipient, AssociatedOffenderInfo(offender.crn))))
     whenever(notificationPersistence.saveNotifications(any())).thenReturn(listOf(notification))
     whenever(notifyGateway.send(any(), any(), any(), any(), any())).thenReturn(UUID.randomUUID())
 
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true)
+    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true, contactDetails, LocalDate.of(2025, 12, 17))
 
     verify(notificationPersistence).buildOffenderNotifications(
       eq(offender.id),
@@ -262,13 +261,12 @@ class NotificationOrchestratorServiceTest {
       templateId = "date-change-template",
       createdAt = clock.instant(),
     )
-    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(contactDetails)
     whenever(notificationPersistence.buildOffenderNotifications(any(), any(), any(), any(), any()))
       .thenReturn(listOf(NotificationWithRecipient(notification, "07700900123", AssociatedOffenderInfo(offender.crn))))
     whenever(notificationPersistence.saveNotifications(any())).thenReturn(listOf(notification))
     whenever(notifyGateway.send(any(), any(), any(), any(), any())).thenReturn(UUID.randomUUID())
 
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = false)
+    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = false, contactDetails, offender.firstCheckin)
 
     verify(notifyGateway).send(
       eq("SMS"),
@@ -298,13 +296,12 @@ class NotificationOrchestratorServiceTest {
       templateId = "ad-hoc-frequency-change-template",
       createdAt = clock.instant(),
     )
-    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(contactDetails)
     whenever(notificationPersistence.buildOffenderNotifications(any(), any(), any(), any(), any()))
       .thenReturn(listOf(NotificationWithRecipient(notification, "john.smith@example.com", AssociatedOffenderInfo(offender.crn))))
     whenever(notificationPersistence.saveNotifications(any())).thenReturn(listOf(notification))
     whenever(notifyGateway.send(any(), any(), any(), any(), any())).thenReturn(UUID.randomUUID())
 
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true)
+    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true, contactDetails, offender.firstCheckin)
 
     verify(notificationPersistence).buildOffenderNotifications(
       eq(offender.id),
@@ -341,13 +338,12 @@ class NotificationOrchestratorServiceTest {
       templateId = "ad-hoc-frequency-change-sms-template",
       createdAt = clock.instant(),
     )
-    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(contactDetails)
     whenever(notificationPersistence.buildOffenderNotifications(any(), any(), any(), any(), any()))
       .thenReturn(listOf(NotificationWithRecipient(notification, "07700900123", AssociatedOffenderInfo(offender.crn))))
     whenever(notificationPersistence.saveNotifications(any())).thenReturn(listOf(notification))
     whenever(notifyGateway.send(any(), any(), any(), any(), any())).thenReturn(UUID.randomUUID())
 
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true)
+    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true, contactDetails, offender.firstCheckin)
 
     verify(notificationPersistence).buildOffenderNotifications(
       eq(offender.id),
@@ -363,36 +359,6 @@ class NotificationOrchestratorServiceTest {
       eq(mapOf("name" to "John Smith", "frequency" to "when your probation officer chooses to send one")),
       eq(notification.reference),
     )
-  }
-
-  @Test
-  fun `sendCheckinScheduleChangedNotification - skips notification when contact details are missing`() {
-    val offender = createOffender().apply {
-      firstCheckin = null
-      mode = CheckinMode.AD_HOC
-      checkinInterval = null
-    }
-    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(null)
-
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true)
-
-    verify(notificationPersistence, never()).buildOffenderNotifications(any(), any(), any(), any(), any())
-    verifyNoInteractions(notifyGateway)
-  }
-
-  @Test
-  fun `sendCheckinScheduleChangedNotification - skips notification when contact lookup fails`() {
-    val offender = createOffender().apply {
-      firstCheckin = null
-      mode = CheckinMode.AD_HOC
-      checkinInterval = null
-    }
-    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenThrow(IllegalStateException("NDelius unavailable"))
-
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true)
-
-    verify(notificationPersistence, never()).buildOffenderNotifications(any(), any(), any(), any(), any())
-    verifyNoInteractions(notifyGateway)
   }
 
   @Test

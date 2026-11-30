@@ -53,6 +53,7 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.CheckinCreationSe
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.UpcomingCheckinService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.activeEventNumber
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.checkinIneligibilityReason
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.nextCheckinDate
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.reactivationEventNumber
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.CheckinInterval
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.CheckinMode
@@ -77,6 +78,7 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.infrastructure.dto.Locati
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.infrastructure.dto.UploadHashRequest
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.infrastructure.dto.UploadLocationResponse
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.infrastructure.exceptions.findLastCompletionException
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.infrastructure.security.PiiSanitizer
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.infrastructure.storage.resolveUploadHash
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.notifications.NotificationOrchestratorService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.question.QuestionService
@@ -802,7 +804,7 @@ their preferred contact method.""",
     if (request.currentEvent != null && !appConfig.esup2305DeliusEventSelection) {
       throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Delius event selection is not enabled")
     }
-    if (request.currentEvent != null) {
+    val eventContactDetails = if (request.currentEvent != null) {
       val contactDetails = ndiliusApiClient.getContactDetailsStrict(offenderInfo.crn)
       if (contactDetails?.events?.none { it.number == request.currentEvent } != false) {
         throw ResponseStatusException(
@@ -810,6 +812,9 @@ their preferred contact method.""",
           "Selected event ${request.currentEvent} is not active for offender ${offenderInfo.crn}",
         )
       }
+      contactDetails
+    } else {
+      null
     }
 
     val updateResult = transactionTemplate.execute<UpdatedOffenderDetails?> {
@@ -856,9 +861,21 @@ their preferred contact method.""",
       val saved = offenderRepository.save(offender)
       // Stopping check-ins cancels today's row but leaves it in the database, so only open or
       // completed check-ins occupy today.
-      val todayIsOccupied = checkinRepository.findAllByOffenderAndDueDate(saved, clock.today())
-        .any { it.status in CHECKIN_STATUSES_OCCUPYING_DATE }
-      UpdatedOffenderDetails(offenderBefore, saved, saved.toSummaryDto(), todayIsOccupied)
+      val today = clock.today()
+      val todaysCheckins = checkinRepository.findAllByOffenderAndDueDate(saved, today)
+      val todayIsOccupied = todaysCheckins.any { it.status in CHECKIN_STATUSES_OCCUPYING_DATE }
+      val todayAlreadyCompleted = todaysCheckins.any { it.status in setOf(CheckinStatus.SUBMITTED, CheckinStatus.REVIEWED) } &&
+        todaysCheckins.none { it.status == CheckinStatus.CREATED }
+      val notificationDate = if (request.checkinSchedule != null &&
+        saved.mode == CheckinMode.SCHEDULED &&
+        saved.firstCheckin == today &&
+        todayAlreadyCompleted
+      ) {
+        nextCheckinDate(saved, today, checkinRepository.findAllByOffenderAndDueDateGreaterThanEqual(saved, today))
+      } else {
+        saved.firstCheckin
+      }
+      UpdatedOffenderDetails(offenderBefore, saved, saved.toSummaryDto(), todayIsOccupied, notificationDate)
     }
 
     val result = updateResult ?: return ResponseEntity.noContent().build()
@@ -888,11 +905,31 @@ their preferred contact method.""",
 
         if (dateChanged || frequencyChanged) {
           // The frequency-change template includes the new date, so one notification covers both.
-          notificationService.sendCheckinScheduleChangedNotification(result.offender, frequencyChanged)
+          val contactDetails = eventContactDetails ?: contactDetailsForScheduleNotification(result.offender)
+          if (contactDetails != null) {
+            notificationService.sendCheckinScheduleChangedNotification(result.offender, frequencyChanged, contactDetails, result.notificationDate)
+          }
         }
       }
     }
     return ResponseEntity.ok(offenderAfter)
+  }
+
+  private fun contactDetailsForScheduleNotification(offender: Offender): ContactDetails? {
+    val contactDetails = try {
+      ndiliusApiClient.getContactDetailsStrict(offender.crn)
+    } catch (e: Exception) {
+      LOGGER.warn(
+        "Failed to fetch contact details to send check-in schedule change notification for offender {}: {}",
+        offender.crn,
+        PiiSanitizer.sanitizeException(e, offender.crn, offender.uuid),
+      )
+      return null
+    }
+    if (contactDetails == null) {
+      LOGGER.warn("Skipping check-in schedule change notification for offender {}: contact details not found", offender.crn)
+    }
+    return contactDetails
   }
 
   @PreAuthorize("hasRole('ROLE_ESUPERVISION__ESUPERVISION_UI')")
@@ -1291,6 +1328,7 @@ private data class UpdatedOffenderDetails(
   val offender: Offender,
   val offenderAfter: OffenderSummaryDto,
   val todayIsOccupied: Boolean,
+  val notificationDate: LocalDate?,
 )
 
 private fun newFirstCheckinDateIsToday(
