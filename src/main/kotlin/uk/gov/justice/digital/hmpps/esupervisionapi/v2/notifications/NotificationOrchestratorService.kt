@@ -44,6 +44,7 @@ import java.util.UUID
 
 // TODO: finalise the offender template
 private const val AD_HOC_FREQUENCY_TEXT = "time the practitioner schedules it."
+private const val AD_HOC_SCHEDULE_CHANGE_FREQUENCY_TEXT = "when your probation officer chooses to send one"
 
 /**
  * We don't want the cause here because we 1) log it here, 2) need to sanitize any PII
@@ -424,7 +425,17 @@ class NotificationOrchestratorService(
           nextCheckinDate?.let { put("date", it.format(DATE_FORMATTER)) }
         }
         if (frequencyChanged) {
-          put("frequency", scheduleChangeFrequencyText(offender.mode, offender.checkinInterval?.let { CheckinInterval.fromDuration(it) }))
+          put(
+            "frequency",
+            if (adHocFrequencyChange) {
+              AD_HOC_SCHEDULE_CHANGE_FREQUENCY_TEXT
+            } else {
+              scheduleChangeFrequencyText(
+                requireNotNull(offender.checkinInterval) { "interval must be present for scheduled checkins" }
+                  .let { CheckinInterval.fromDuration(it) },
+              )
+            },
+          )
         }
       }
       val notifications = notificationPersistence.buildOffenderNotifications(
@@ -774,14 +785,11 @@ class NotificationOrchestratorService(
       CheckinMode.AD_HOC -> AD_HOC_FREQUENCY_TEXT
     }
 
-    private fun scheduleChangeFrequencyText(mode: CheckinMode, interval: CheckinInterval?): String = when (mode) {
-      CheckinMode.SCHEDULED -> when (requireNotNull(interval) { "interval must be present for scheduled checkins" }) {
-        CheckinInterval.WEEKLY -> "every week"
-        CheckinInterval.TWO_WEEKS -> "every 2 weeks"
-        CheckinInterval.FOUR_WEEKS -> "every 4 weeks"
-        CheckinInterval.EIGHT_WEEKS -> "every 8 weeks"
-      }
-      CheckinMode.AD_HOC -> "when your probation officer chooses to send one"
+    private fun scheduleChangeFrequencyText(interval: CheckinInterval): String = when (interval) {
+      CheckinInterval.WEEKLY -> "every week"
+      CheckinInterval.TWO_WEEKS -> "every 2 weeks"
+      CheckinInterval.FOUR_WEEKS -> "every 4 weeks"
+      CheckinInterval.EIGHT_WEEKS -> "every 8 weeks"
     }
   }
 }
