@@ -30,7 +30,7 @@ class HttpOffenderPhotoClientTest {
   private val upstream = WireMockServer(options().dynamicPort()).apply { start() }
   private val client = HttpOffenderPhotoClient(WebClient.builder().baseUrl(upstream.baseUrl()).build())
   private val uuid = UUID.randomUUID()
-  private val basePath = "/offenders/by-uuid/$uuid/photo"
+  private val basePath = "/v1/offenders/by-uuid/$uuid/photo"
   private val photoUrl = "https://image-bucket.example/setup-$uuid"
 
   @AfterEach
