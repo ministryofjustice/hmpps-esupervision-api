@@ -875,14 +875,14 @@ their preferred contact method.""",
       } else {
         saved.firstCheckin
       }
-      UpdatedOffenderDetails(offenderBefore, saved, saved.toSummaryDto(), todayIsOccupied, notificationDate)
+      UpdatedOffenderDetails(offenderBefore, saved, saved.toSummaryDto(), todayIsOccupied, todayAlreadyCompleted, notificationDate)
     }
 
     val result = updateResult ?: return ResponseEntity.noContent().build()
     val offenderAfter = result.offenderAfter
     LOGGER.info("Update offender details, CRN={}, updates: schedule={}, contact prefs?={}", offenderInfo.crn, request.checkinSchedule ?: "No update", request.contactPreference ?: "No update")
     // An INITIAL offender's setup isn't complete: completing it creates today's check-in.
-    if (request.checkinSchedule != null &&
+    val createdToday = if (request.checkinSchedule != null &&
       offenderAfter.status == OffenderStatus.VERIFIED &&
       newFirstCheckinDateIsToday(result.offenderBefore, offenderAfter, clock.today())
     ) {
@@ -893,9 +893,20 @@ their preferred contact method.""",
           request.checkinSchedule.requestedBy,
         ) != null
       LOGGER.debug("{} check-in for offender {}", if (created) "created" else "skipped", offenderAfter.uuid)
+      created
+    } else {
+      false
     }
     if (request.checkinSchedule != null) {
-      upcomingCheckinService.scheduleNext(offenderInfo.id)
+      try {
+        upcomingCheckinService.scheduleNext(offenderInfo.id)
+      } catch (e: Exception) {
+        LOGGER.error(
+          "Failed to schedule the next check-in for offender {}: {}",
+          offenderInfo.crn,
+          PiiSanitizer.sanitizeException(e, offenderInfo.crn, offenderAfter.uuid),
+        )
+      }
 
       if (offenderAfter.status == OffenderStatus.VERIFIED) {
         val dateChanged = result.offenderBefore.firstCheckin != offenderAfter.firstCheckin
@@ -903,11 +914,22 @@ their preferred contact method.""",
           result.offenderBefore.mode != offenderAfter.mode ||
             result.offenderBefore.checkinInterval != offenderAfter.checkinInterval
 
-        if (dateChanged || frequencyChanged) {
-          // The frequency-change template includes the new date, so one notification covers both.
+        if (dateChanged && !frequencyChanged && offenderAfter.mode == CheckinMode.AD_HOC && offenderAfter.firstCheckin == null) {
+          LOGGER.debug("No date-change notification for offender {}: ad hoc check-in date cleared", offenderInfo.crn)
+        } else if ((dateChanged || frequencyChanged) && !createdToday) {
           val contactDetails = eventContactDetails ?: contactDetailsForScheduleNotification(result.offender)
           if (contactDetails != null) {
-            notificationService.sendCheckinScheduleChangedNotification(result.offender, frequencyChanged, contactDetails, result.notificationDate)
+            if (frequencyChanged || offenderAfter.mode != CheckinMode.AD_HOC) {
+              notificationService.sendCheckinScheduleChangedNotification(result.offender, frequencyChanged, contactDetails, result.notificationDate)
+            }
+            val adHocDate = offenderAfter.firstCheckin
+            if (offenderAfter.mode == CheckinMode.AD_HOC && adHocDate != null) {
+              if (adHocDate == clock.today() && result.todayAlreadyCompleted) {
+                LOGGER.warn("Skipping ad hoc scheduling notification for offender {}: today's check-in is already completed", offenderInfo.crn)
+              } else {
+                notificationService.sendAdHocCheckinScheduledNotification(result.offender, contactDetails, adHocDate)
+              }
+            }
           }
         }
       }
@@ -1328,6 +1350,7 @@ private data class UpdatedOffenderDetails(
   val offender: Offender,
   val offenderAfter: OffenderSummaryDto,
   val todayIsOccupied: Boolean,
+  val todayAlreadyCompleted: Boolean,
   val notificationDate: LocalDate?,
 )
 
