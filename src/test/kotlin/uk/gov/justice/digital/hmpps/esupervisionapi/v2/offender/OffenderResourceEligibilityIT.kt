@@ -192,11 +192,11 @@ class OffenderResourceEligibilityIT : IntegrationTestBase() {
       .value { response ->
         assertNotNull(response)
         assertThat(response.outcome).isEqualTo(EligibilityCheckResponseOutcome.INELIGIBLE)
-        assertThat(response.message).isEqualTo("No active sentence.")
+        assertThat(response.message).isEqualTo("John Doe is not eligible for online check ins because they do not have an active sentence.")
         assertThat(response.allRules)
           .noneMatch { it.source == "MANUAL" }
           .first().isEqualTo(
-            RuleResult("NDELIUS", "HAS_ACTIVE_EVENT", "ACTIVE_EVENT", NOT_ELIGIBLE, "No active sentence."),
+            RuleResult("NDELIUS", "HAS_ACTIVE_EVENT", "ACTIVE_EVENT", NOT_ELIGIBLE, "John Doe is not eligible for online check ins because they do not have an active sentence."),
           )
       }
 

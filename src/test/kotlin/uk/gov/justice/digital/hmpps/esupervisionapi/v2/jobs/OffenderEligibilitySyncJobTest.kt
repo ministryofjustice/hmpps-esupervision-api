@@ -314,6 +314,28 @@ class OffenderEligibilitySyncJobTest {
   }
 
   @Test
+  fun `ineligibility resting on assumed practitioner answers does not stop anyone`() {
+    val offender = offender("X000014", id = 14)
+    val details = contactDetails(offender.crn)
+    givenPage(listOf(offender), listOf(details))
+    whenever(eligibilityChecker.check(same(offender), eq(details.name), any(), eq(SYNC_RULE_SET)))
+      .thenReturn(
+        EligibilityResult(
+          EligibilityCheckOutcome.INELIGIBLE,
+          "Ineligible reason",
+          "IN_EARLY_ENGAGEMENT",
+          "ESPEE",
+          triggeredRuleUsesManualAnswers = true,
+        ),
+      )
+
+    job.process()
+
+    verify(deactivationService, never()).deactivateOffender(any(), any())
+    verify(offenderSetupRepository, never()).findLatestByOffenderIdIn(any())
+  }
+
+  @Test
   fun `pilot practitioners are looked up once and passed as ESUP data`() {
     // Judged on the practitioner allocated in NDelius now, not the one recorded at setup: the two
     // are swapped here to show it.

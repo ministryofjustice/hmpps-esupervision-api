@@ -74,6 +74,7 @@ class OffenderEligibilitySyncJob(
     var processed = 0
     var deactivated = 0
     var wouldDeactivate = 0
+    var skippedOnAssumedAnswers = 0
     var failed = 0
     var processingFailure: Throwable? = null
 
@@ -125,6 +126,7 @@ class OffenderEligibilitySyncJob(
               makeCache(
                 offender,
                 contactDetails,
+                // Assumed: we have no source for these. Decisions resting on them are skipped below.
                 EligibilityAnswers(accreditedProgramme = true, deviceRestriction = false, youthSentence = false),
                 // The practitioner allocated in NDelius now, not the one recorded at setup
                 PilotPractitionerLookup.isPilotPractitioner(pilotPractitionerIds, contactDetails.allocatedPractitionerUsername()),
@@ -133,7 +135,14 @@ class OffenderEligibilitySyncJob(
             )
             processed += 1
             if (result.outcome == EligibilityCheckOutcome.INELIGIBLE) {
-              ineligible += IneligibleOffender(offender, contactDetails, result)
+              if (result.triggeredRuleUsesManualAnswers) {
+                // The answers above are assumed, not the practitioner's, so a decision resting on
+                // them says nothing about this person: they passed these rules at setup.
+                skippedOnAssumedAnswers += 1
+                LOGGER.info("Not stopping online check-ins for CRN {}: triggered rule code={} depends on practitioner answers", offender.crn, result.triggeredRuleCode)
+              } else {
+                ineligible += IneligibleOffender(offender, contactDetails, result)
+              }
             }
           } catch (e: Exception) {
             failed += 1
@@ -211,12 +220,13 @@ class OffenderEligibilitySyncJob(
       logEntry.endedAt = endTime
       jobLogRepository.saveAndFlush(logEntry)
       LOGGER.info(
-        "Offender Eligibility Sync Job(id={}) {}: processed={}, deactivated={}, wouldDeactivate={}, failed={}, pages={}, took={}",
+        "Offender Eligibility Sync Job(id={}) {}: processed={}, deactivated={}, wouldDeactivate={}, skippedOnAssumedAnswers={}, failed={}, pages={}, took={}",
         logEntry.id,
         if (processingFailure == null) "completed" else "failed",
         processed,
         deactivated,
         wouldDeactivate,
+        skippedOnAssumedAnswers,
         failed,
         pages,
         Duration.between(now, endTime),
