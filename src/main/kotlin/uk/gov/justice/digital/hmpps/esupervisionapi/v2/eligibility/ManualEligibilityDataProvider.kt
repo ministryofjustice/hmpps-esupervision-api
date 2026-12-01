@@ -13,7 +13,7 @@ import java.util.concurrent.CompletableFuture
 @Service
 class ManualEligibilityDataProvider : EligibilityDataProvider {
   override val sourceKey: String
-    get() = "MANUAL"
+    get() = EligibilityEvaluationEngine.MANUAL_SOURCE
 
   override fun fetch(crn: CRN): CompletableFuture<Map<String, Any?>> = throw EligibilityDataUnavailableException("*", sourceKey, RuntimeException("Missing eligibility data for $crn"))
 }

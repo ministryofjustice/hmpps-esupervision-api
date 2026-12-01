@@ -36,10 +36,10 @@ generic-service:
     CHECKIN_LEGACY_CLEANUP_ENABLED: "true"
     CHECKIN_LEGACY_CLEANUP_DRY_RUN: "false"
     APP_OFFENDER_ELIGIBILITY_RULE_SET: "OFFENDER_ELIGIBILITY"
-    # The nightly eligibility sync job (suspended; run by hand) judges by the full rules but only logs
-    # who it would stop, so a dev run stops no one.
+    # The nightly eligibility sync job (suspended; run by hand) judges by the full rules. Dry run is
+    # off in dev so QA can test auto-stop notifications: a run stops everyone the rules find ineligible.
     APP_OFFENDER_ELIGIBILITY_SYNC_RULE_SET: "OFFENDER_ELIGIBILITY"
-    APP_OFFENDER_ELIGIBILITY_SYNC_DRY_RUN: "true"
+    APP_OFFENDER_ELIGIBILITY_SYNC_DRY_RUN: "false"
     APP_FEATURES_ESUP_1239: "true"
     APP_FEATURES_ESUP_1763: "true"
     APP_FEATURES_ESUP_2082: "true"
