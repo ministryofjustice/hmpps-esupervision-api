@@ -35,6 +35,8 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PartialOffenderReactivate
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.QuestionListAssignment
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.QuestionListAssignmentRepository
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.SetupInfo
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.CheckinsStopped
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.EventAuditService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.OffenderAuditEventType
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.OffenderStatus
 import java.time.Clock
@@ -77,6 +79,9 @@ class OffenderPersistenceServiceIT : IntegrationTestBase() {
 
   @Autowired
   private lateinit var jdbcTemplate: JdbcTemplate
+
+  @Autowired
+  private lateinit var eventAuditService: EventAuditService
 
   // Before as well as after: the outbox assertions count every item, so one left by another test class would fail them.
   @BeforeEach
@@ -541,6 +546,32 @@ class OffenderPersistenceServiceIT : IntegrationTestBase() {
     val offenderAfterSecondDeactivation = offenderRepository.findById(offender.id).orElseThrow()
     val reactivation = offenderPersistenceService.offenderReactivation(offenderAfterSecondDeactivation.id, partialEvent.copy(reason = "reactivate 2"))
     assertNotNull(reactivation)
+  }
+
+  @Test
+  fun `automated offenderDeactivation records why check ins were stopped until they are restarted`() {
+    val crn = "X429429"
+    jdbcTemplate.update("delete from event_audit_log_v2 where crn = ?", crn)
+    val offender = offenderRepository.save(offenderTemplate.copy(crn = crn, uuid = randomUUID(), status = OffenderStatus.VERIFIED).toEntity())
+    val event = OffenderDeactivatedEvent(
+      offenderId = offender.id,
+      offender = offender.dto().copy(status = OffenderStatus.INACTIVE, updatedAt = clock.instant()),
+      auditEventType = OffenderAuditEventType.OFFENDER_AUTO_DEACTIVATED_INELIGIBLE,
+      setup = null,
+      activeEventNumber = null,
+      reason = "Eligibility rule IS_RECALLED found the offender ineligible for online check-ins.",
+      practitionerMessageFragment = "has been recalled to prison",
+    )
+
+    assertEquals(true, deactivate(event))
+
+    val stopped = eventAuditService.findCheckinsStopped(crn)!!
+    assertEquals(CheckinsStopped(stopped.stoppedAt, automated = true, reason = "has been recalled to prison"), stopped)
+
+    eventAuditService.recordOffenderEvent(OffenderAuditEventType.OFFENDER_REACTIVATED, offender.dto(), null, "restarted")
+
+    assertNull(eventAuditService.findCheckinsStopped(crn))
+    jdbcTemplate.update("delete from event_audit_log_v2 where crn = ?", crn)
   }
 
   private fun deactivate(event: OffenderDeactivatedEvent): Boolean = offenderPersistenceService.offenderDeactivation(event)

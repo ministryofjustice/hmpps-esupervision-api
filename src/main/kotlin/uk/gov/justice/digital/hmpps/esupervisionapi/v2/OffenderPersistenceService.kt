@@ -61,7 +61,14 @@ class OffenderPersistenceService(
     if (cancelledCheckins > 0 || deletedAssignments > 0) {
       LOGGER.info("Cancelled {} created/scheduled check ins, deleted {} question assignments for CRN {} due to offender deactivation", cancelledCheckins, deletedAssignments, event.offender.crn)
     }
-    eventAuditService.recordOffenderEvent(event.auditEventType, event.offender, event.offender.personalDetails, event.reason, event.sensitive)
+    eventAuditService.recordOffenderEvent(
+      event.auditEventType,
+      event.offender,
+      event.offender.personalDetails,
+      event.reason,
+      event.sensitive,
+      practitionerMessage = event.practitionerMessageFragment,
+    )
 
     appEventPublisher.publishEvent(event)
     return true

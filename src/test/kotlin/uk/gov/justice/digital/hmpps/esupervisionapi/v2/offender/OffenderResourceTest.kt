@@ -54,6 +54,7 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PartialOffenderReactivate
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PractitionerDetails
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PractitionerReconciliationService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.SetupInfo
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.CheckinsStopped
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.EventAuditService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.OffenderAuditEventType
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.CheckinCreationService
@@ -1427,6 +1428,29 @@ class OffenderResourceTest {
     val resultWithDetails = resource.getOffenderByCrn(offender.crn, includePersonalDetails = true)
     assertNotNull(resultWithDetails.body?.details)
     verify(ndiliusApiClient, times(1)).getContactDetails(offender.crn)
+  }
+
+  @Test
+  fun `getOffenderByCrn gives why check ins were stopped for an INACTIVE offender`() {
+    val offender = createOffender(UUID.randomUUID(), OffenderStatus.INACTIVE)
+    val stopped = CheckinsStopped(clock.instant(), automated = true, reason = "has no active sentence")
+    whenever(offenderRepository.findByCrn(offender.crn)).thenReturn(Optional.of(offender))
+    whenever(eventAuditService.findCheckinsStopped(offender.crn)).thenReturn(stopped)
+
+    val result = resource.getOffenderByCrn(offender.crn, includePersonalDetails = false)
+
+    assertEquals(stopped, result.body?.checkinsStopped)
+  }
+
+  @Test
+  fun `getOffenderByCrn does not look up why check ins were stopped for a VERIFIED offender`() {
+    val offender = createOffender(UUID.randomUUID(), OffenderStatus.VERIFIED)
+    whenever(offenderRepository.findByCrn(offender.crn)).thenReturn(Optional.of(offender))
+
+    val result = resource.getOffenderByCrn(offender.crn, includePersonalDetails = false)
+
+    assertNull(result.body?.checkinsStopped)
+    verify(eventAuditService, never()).findCheckinsStopped(any())
   }
 
   @Test

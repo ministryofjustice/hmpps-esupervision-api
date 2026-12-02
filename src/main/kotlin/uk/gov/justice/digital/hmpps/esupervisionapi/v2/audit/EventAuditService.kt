@@ -1,6 +1,7 @@
 package uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit
 
 import com.google.common.collect.Lists
+import io.swagger.v3.oas.annotations.media.Schema
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
@@ -17,11 +18,13 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.Offender
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderCheckin
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderDto
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderSetupDto
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.CheckinIneligibilityReason
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.ExternalUserId
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.infrastructure.security.PiiSanitizer
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -67,6 +70,25 @@ enum class OffenderAuditEventType(
       -> -1
     }
 }
+
+/**
+ * Why a person's online check ins were stopped, as recorded by their latest deactivation audit event.
+ *
+ * @param reason the practitioner-facing wording of an automated stop, fitting
+ *   '... because ((name)) ((reason))'. Null for a stop requested by a practitioner, whose free-text
+ *   reason may be sensitive, and for an automated stop recorded without one.
+ */
+data class CheckinsStopped(
+  @Schema(description = "When online check ins were stopped")
+  val stoppedAt: Instant,
+  @Schema(description = "True when the service stopped them automatically, false when a practitioner did")
+  val automated: Boolean,
+  @Schema(
+    description = "Why they were stopped automatically, worded to follow the person's name. Null when a practitioner stopped them.",
+    example = "has no active sentence",
+  )
+  val reason: String?,
+)
 
 enum class CheckinAuditEventType {
   CHECKIN_CREATED,
@@ -195,7 +217,14 @@ class EventAuditService(
     }
   }
 
-  fun recordOffenderEvent(eventType: OffenderAuditEventType, offender: OffenderDto, contactDetails: ContactDetails?, notes: String?, sensitive: Boolean = false) {
+  fun recordOffenderEvent(
+    eventType: OffenderAuditEventType,
+    offender: OffenderDto,
+    contactDetails: ContactDetails?,
+    notes: String?,
+    sensitive: Boolean = false,
+    practitionerMessage: String? = null,
+  ) {
     if (contactDetails?.practitioner == null) {
       // Still record the event (e.g. an automated deactivation of a POP in reset) - the practitioner
       // org-unit columns are nullable, so we keep the audit trail rather than dropping it entirely.
@@ -203,11 +232,27 @@ class EventAuditService(
     }
 
     try {
-      transactionTemplate.execute { auditRepository.save(offender.toAudit(eventType, contactDetails, notes, sensitive)) }
+      transactionTemplate.execute { auditRepository.save(offender.toAudit(eventType, contactDetails, notes, sensitive, practitionerMessage)) }
       LOGGER.info("Recorded {} event audit for offender {}", eventType.name, offender.crn)
     } catch (e: Exception) {
       LOGGER.error("Failed to record {} audit event for CRN={}: {}", eventType.name, offender.crn, PiiSanitizer.sanitizeException(e, offender.crn))
     }
+  }
+
+  /**
+   * Why the person's online check ins were stopped, from their latest status-changing audit event.
+   * Null when that event isn't a stop (e.g. they were restarted since) or nothing was recorded.
+   */
+  fun findCheckinsStopped(crn: CRN): CheckinsStopped? {
+    val latest = auditRepository.findFirstByCrnAndEventTypeInOrderByOccurredAtDesc(crn, STATUS_EVENT_TYPES) ?: return null
+    val eventType = OffenderAuditEventType.valueOf(latest.eventType)
+    if (eventType.activeCountChange >= 0) return null
+    val reason = if (eventType.automated) {
+      latest.practitionerMessage ?: CheckinIneligibilityReason.entries.firstOrNull { it.auditEventType == eventType }?.practitionerMessageFragment
+    } else {
+      null
+    }
+    return CheckinsStopped(stoppedAt = latest.occurredAt, automated = eventType.automated, reason = reason)
   }
 
   private fun buildAudit(
@@ -224,6 +269,7 @@ class EventAuditService(
     manualIdCheckResult: String? = null,
     notes: String? = null,
     sensitive: Boolean = false,
+    practitionerMessage: String? = null,
   ): EventAudit = EventAudit(
     eventType = eventType,
     occurredAt = clock.instant(),
@@ -246,9 +292,16 @@ class EventAuditService(
     manualIdCheckResult = manualIdCheckResult,
     notes = notes,
     sensitive = sensitive,
+    practitionerMessage = practitionerMessage,
   )
 
-  private fun OffenderDto.toAudit(eventType: OffenderAuditEventType, contactDetails: ContactDetails?, notes: String?, sensitive: Boolean = false): EventAudit {
+  private fun OffenderDto.toAudit(
+    eventType: OffenderAuditEventType,
+    contactDetails: ContactDetails?,
+    notes: String?,
+    sensitive: Boolean = false,
+    practitionerMessage: String? = null,
+  ): EventAudit {
     val offender = this
     return when (eventType) {
       OffenderAuditEventType.SETUP_COMPLETED,
@@ -265,6 +318,7 @@ class EventAuditService(
         contactDetails,
         notes = notes,
         sensitive = sensitive,
+        practitionerMessage = practitionerMessage,
       )
     }
   }
@@ -383,6 +437,9 @@ class EventAuditService(
 
   companion object {
     private val LOGGER = LoggerFactory.getLogger(EventAuditService::class.java)
+
+    /** Audit event types that set whether a person's online check ins are running. */
+    private val STATUS_EVENT_TYPES = OffenderAuditEventType.entries.filter { it.activeCountChange != 0 }.map { it.name }
 
     private fun duration(duration: Duration): BigDecimal = BigDecimal.valueOf(duration.toMinutes()).divide(BigDecimal.valueOf(60), 2, java.math.RoundingMode.HALF_UP)
 

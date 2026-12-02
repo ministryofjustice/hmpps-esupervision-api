@@ -762,6 +762,8 @@ interface EventAuditRepository : JpaRepository<EventAudit, Long> {
     """,
   )
   fun findByCrnOrderByOccurredAt(crns: Set<String>): List<EventAudit>
+
+  fun findFirstByCrnAndEventTypeInOrderByOccurredAtDesc(crn: String, eventTypes: Collection<String>): EventAudit?
 }
 
 /**
