@@ -532,6 +532,10 @@ open class EventAudit(
 
   @Column(name = "sensitive", nullable = false)
   open val sensitive: Boolean = false,
+
+  /** Why online check ins were stopped, worded for the practitioner: fits '... because ((name)) ((reason))'. */
+  @Column(name = "practitioner_message", nullable = true, columnDefinition = "TEXT")
+  open var practitionerMessage: String? = null,
 ) : V2BaseEntity()
 
 /**
