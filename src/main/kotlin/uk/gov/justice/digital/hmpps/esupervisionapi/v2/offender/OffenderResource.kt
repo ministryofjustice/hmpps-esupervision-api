@@ -31,6 +31,7 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.utils.intoResponseStatusExce
 import uk.gov.justice.digital.hmpps.esupervisionapi.utils.logger
 import uk.gov.justice.digital.hmpps.esupervisionapi.utils.today
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.AssignCustomQuestionsRequest
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.CheckinContactDetailsService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.CheckinStatus
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.ContactDetails
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.ContactDetailsUpdateRequest
@@ -47,6 +48,7 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderRepository
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OrganizationalUnit
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PartialOffenderReactivatedEvent
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PractitionerDetails
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PractitionerReconciliationService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.EventAuditService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.OffenderAuditEventType
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.CheckinCreationService
@@ -118,6 +120,8 @@ class OffenderResource(
   private val entityManager: EntityManager,
   private val upcomingCheckinService: UpcomingCheckinService,
   private val appConfig: AppConfig,
+  private val practitionerReconciliationService: PractitionerReconciliationService,
+  private val checkinContactDetailsService: CheckinContactDetailsService,
 ) {
 
   @PreAuthorize("hasRole('ROLE_ESUPERVISION__ESUPERVISION_UI')")
@@ -139,7 +143,7 @@ class OffenderResource(
       LOGGER.info("Offender not found for crn={}", crn)
       return ResponseEntity.notFound().build()
     }
-    val contactDetails = if (includePersonalDetails) ndiliusApiClient.getContactDetails(normalisedCrn) else null
+    val contactDetails = if (includePersonalDetails) checkinContactDetailsService.getContactDetails(offender) else null
 
     val detailsMesage = if (!includePersonalDetails) {
       "skipped"
@@ -640,6 +644,7 @@ class OffenderResource(
         "Could not verify contact details in NDelius for ${offender.crn}.",
       )
     }
+    practitionerReconciliationService.reconcile(offender, contactDetails)
     return contactDetails
   }
 
@@ -804,7 +809,7 @@ their preferred contact method.""",
     if (request.currentEvent != null && !appConfig.esup2305DeliusEventSelection) {
       throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Delius event selection is not enabled")
     }
-    val eventContactDetails = if (request.currentEvent != null) {
+    val selectedEventDetails = if (request.currentEvent != null) {
       val contactDetails = ndiliusApiClient.getContactDetailsStrict(offenderInfo.crn)
       if (contactDetails?.events?.none { it.number == request.currentEvent } != false) {
         throw ResponseStatusException(
@@ -821,6 +826,7 @@ their preferred contact method.""",
       val offender = offenderRepository.findByIdForUpdate(offenderInfo.id).orElse(null)
         ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Offender not found: $uuid")
       entityManager.refresh(offender)
+      practitionerReconciliationService.reconcile(offender, selectedEventDetails)
       if (offender.status == OffenderStatus.INACTIVE) {
         throw ResponseStatusException(
           HttpStatus.BAD_REQUEST,
@@ -917,7 +923,7 @@ their preferred contact method.""",
         if (dateChanged && !frequencyChanged && offenderAfter.mode == CheckinMode.AD_HOC && offenderAfter.firstCheckin == null) {
           LOGGER.debug("No date-change notification for offender {}: ad hoc check-in date cleared", offenderInfo.crn)
         } else if (frequencyChanged || (dateChanged && !createdToday)) {
-          val contactDetails = eventContactDetails ?: contactDetailsForScheduleNotification(result.offender)
+          val contactDetails = selectedEventDetails ?: contactDetailsForScheduleNotification(result.offender)
           if (contactDetails != null) {
             if (frequencyChanged || offenderAfter.mode != CheckinMode.AD_HOC) {
               val notificationDate = if (createdToday) offenderAfter.firstCheckin else result.notificationDate
@@ -975,7 +981,7 @@ their preferred contact method.""",
     val offenderDto = offender.toSummaryDto()
     validateAdHocSchedule(offender, request.firstCheckin)
 
-    val contactDetails = ndiliusApiClient.getContactDetailsStrict(offender.crn)
+    val contactDetails = checkinContactDetailsService.getContactDetailsStrict(offender)
       ?: throw ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Failed to fetch contact details for CRN=${offender.crn}")
     validateSameDayCheckinEligibility(offender, contactDetails)
 
