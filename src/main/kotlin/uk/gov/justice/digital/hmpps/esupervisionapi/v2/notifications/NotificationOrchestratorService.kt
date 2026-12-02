@@ -40,10 +40,12 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.Period
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 // TODO: finalise the offender template
 private const val AD_HOC_FREQUENCY_TEXT = "time the practitioner schedules it."
+private const val AD_HOC_SCHEDULE_CHANGE_FREQUENCY_TEXT = "when your probation officer chooses to send one"
 
 /**
  * We don't want the cause here because we 1) log it here, 2) need to sanitize any PII
@@ -384,6 +386,65 @@ class NotificationOrchestratorService(
     }
   }
 
+  /** Notify the POP when their next check-in date or recurring frequency changes. */
+  fun sendCheckinScheduleChangedNotification(
+    offender: Offender,
+    frequencyChanged: Boolean,
+    contactDetails: ContactDetails,
+    nextCheckinDate: LocalDate?,
+  ) {
+    val adHocFrequencyChange = frequencyChanged && offender.mode == CheckinMode.AD_HOC
+    if (nextCheckinDate == null && !adHocFrequencyChange) {
+      LOGGER.warn("Skipping check-in schedule change notification for offender {}: next check-in date is not set", offender.crn)
+      return
+    }
+
+    try {
+      val notificationType = if (frequencyChanged) {
+        if (adHocFrequencyChange) {
+          NotificationType.OffenderCheckinsFrequencyChangedAdHoc
+        } else {
+          NotificationType.OffenderCheckinsFrequencyChanged
+        }
+      } else {
+        NotificationType.OffenderCheckinDateChanged
+      }
+      val personalisation = buildMap {
+        put("name", "${contactDetails.name.forename} ${contactDetails.name.surname}")
+        if (!adHocFrequencyChange) {
+          nextCheckinDate?.let { put("date", it.format(DATE_FORMATTER)) }
+        }
+        if (frequencyChanged) {
+          put(
+            "frequency",
+            if (adHocFrequencyChange) {
+              AD_HOC_SCHEDULE_CHANGE_FREQUENCY_TEXT
+            } else {
+              scheduleChangeFrequencyText(
+                requireNotNull(offender.checkinInterval) { "interval must be present for scheduled checkins" }
+                  .let { CheckinInterval.fromDuration(it) },
+              )
+            },
+          )
+        }
+      }
+      val notifications = notificationPersistence.buildOffenderNotifications(
+        offenderId = offender.id,
+        crn = offender.crn,
+        contactPreference = offender.contactPreference,
+        contactDetails = contactDetails,
+        notificationType = notificationType,
+      )
+      processAndSendNotifications(notifications, personalisation)
+    } catch (e: Exception) {
+      LOGGER.warn(
+        "Failed to send check-in schedule change notification for offender {}: {}",
+        offender.crn,
+        PiiSanitizer.sanitizeException(e, offender.crn, offender.uuid),
+      )
+    }
+  }
+
   /** Send reminder notifications for checkin */
   fun sendReminderCheckinNotifications(
     checkin: OffenderCheckin,
@@ -694,7 +755,7 @@ class NotificationOrchestratorService(
     private val NOTIFY_OUTCOME_UNKNOWN = NotifyOutcomeUnknown()
 
     // Match V1 date format: "Monday 15 January 2025"
-    private val DATE_FORMATTER = DateTimeFormatter.ofPattern("EEEE d LLLL yyyy")
+    private val DATE_FORMATTER = DateTimeFormatter.ofPattern("EEEE d LLLL yyyy", Locale.UK)
 
     private val QUESTIONS_REMINDER_FORMATTER = DateTimeFormatter.ofPattern("d LLLL yyyy")
 
@@ -712,6 +773,13 @@ class NotificationOrchestratorService(
         formatCheckinFrequency(interval)
       }
       CheckinMode.AD_HOC -> AD_HOC_FREQUENCY_TEXT
+    }
+
+    private fun scheduleChangeFrequencyText(interval: CheckinInterval): String = when (interval) {
+      CheckinInterval.WEEKLY -> "every week"
+      CheckinInterval.TWO_WEEKS -> "every 2 weeks"
+      CheckinInterval.FOUR_WEEKS -> "every 4 weeks"
+      CheckinInterval.EIGHT_WEEKS -> "every 8 weeks"
     }
   }
 }
