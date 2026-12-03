@@ -57,7 +57,9 @@ dependencies {
       because("CVE-2026-59171: unbounded numeric string DoS in JSONTokener, fixed in 20260719")
     }
   }
-  implementation("org.postgresql:postgresql")
+  // The Boot BOM manages 42.7.14, which Snyk flags for CVE-2026-134841..134848 (disclosed 2026-11-23).
+  // Pin ahead of the BOM until it catches up, then drop the version again.
+  implementation("org.postgresql:postgresql:42.7.15")
   runtimeOnly("org.liquibase:liquibase-core")
   // Boot 4 extracted LiquibaseAutoConfiguration out of spring-boot-autoconfigure into this dedicated
   // module; without it migrations never run and Hibernate validates against an empty schema.
