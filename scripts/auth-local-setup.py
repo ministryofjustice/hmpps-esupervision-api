@@ -15,7 +15,11 @@ from html.parser import HTMLParser
 BASE_URL = "http://localhost:8090/auth"
 CLIENT_ID = "hmpps-typescript-template-system"
 CLIENT_PATH = f"/new-ui/clients/{CLIENT_ID}"
-AUTHORITY = "ESUPERVISION__ESUPERVISION_UI"
+AUTHORITIES = (
+    "ESUPERVISION__ESUPERVISION_UI",
+    "OFFENDER_PHOTO__RW",
+    "OFFENDER_PHOTO__PURGE__RW",
+)
 REQUIRED_SCOPES = {"read", "write"}
 SERVICE_CODE = "hmpps-typescript-template"
 SERVICE_FORM_PATH = "/ui/services/form"
@@ -175,11 +179,14 @@ class LocalAuth:
         existing = one_value(before, "authorities")
         existing_scopes = one_value(before, "scopes")
         missing_scopes = REQUIRED_SCOPES - authorities(existing_scopes)
-        if AUTHORITY in authorities(existing) and not missing_scopes:
+        missing_authorities = [a for a in AUTHORITIES if a not in authorities(existing)]
+        if not missing_authorities and not missing_scopes:
             return False
         updated = dict(before)
-        if AUTHORITY not in authorities(existing):
-            updated["authorities"] = [existing.rstrip() + ("\n" if existing.strip() else "") + AUTHORITY]
+        if missing_authorities:
+            updated["authorities"] = [
+                existing.rstrip() + ("\n" if existing.strip() else "") + "\n".join(missing_authorities)
+            ]
         if missing_scopes:
             updated["scopes"] = [
                 existing_scopes.rstrip()
@@ -192,7 +199,7 @@ class LocalAuth:
             raise SetupError("Auth did not confirm the save. Check the client form for validation errors.")
 
         after = self.client_form(client_id)
-        if authorities(one_value(after, "authorities")) != authorities(existing) | {AUTHORITY}:
+        if authorities(one_value(after, "authorities")) != authorities(existing) | set(AUTHORITIES):
             raise SetupError("Saved authorities do not match the requested update.")
         if authorities(one_value(after, "scopes")) != authorities(existing_scopes) | REQUIRED_SCOPES:
             raise SetupError("Saved scopes do not match the requested update.")
@@ -272,7 +279,7 @@ def main():
         return 1
     status = {True: "added and verified", False: "already configured"}
     for client_id, changed in clients.items():
-        print(f"{client_id} client authority {AUTHORITY} and scopes read/write: {status[changed]}.")
+        print(f"{client_id} client authorities {', '.join(AUTHORITIES)} and scopes read/write: {status[changed]}.")
     print(f"{SERVICE_CODE} service (enabled, role {SERVICE_ROLE}): {status[service_changed]}.")
     return 0
 
