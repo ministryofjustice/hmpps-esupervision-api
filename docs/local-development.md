@@ -23,7 +23,8 @@ The command targets only `http://localhost:8090/auth`; it does not depend on Doc
 
 The command:
 
-- adds `ESUPERVISION__ESUPERVISION_UI` to the Authorities of the `hmpps-typescript-template-system` client
+- adds `ESUPERVISION__ESUPERVISION_UI`, `OFFENDER_PHOTO__RW` and `OFFENDER_PHOTO__PURGE__RW` to the
+  Authorities of the `hmpps-typescript-template-system` client
 - ensures that client allows both `read` and `write` scopes, preserving other scopes
 - adds `ESUPERVISION__PRACTITIONER__RW` to the "Authorised roles" of the `hmpps-typescript-template`
   service details (equivalent to "Add service details" on the client page), creating the service if needed,
@@ -40,7 +41,7 @@ configure it as well:
 ```
 
 The script also reads `API_CLIENT_ID` from its environment when `--client-id` is omitted.
-It preserves the existing UI-client and service setup, and adds the authority and missing
+It preserves the existing UI-client and service setup, and adds the missing authorities and
 `read`/`write` scopes to the selected outbound client. It does not create clients or change
 their secrets; an unknown client fails explicitly.
 
@@ -127,9 +128,9 @@ The current application configuration defaults this flag to `false`; set it expl
 the same shared `API_CLIENT_ID` / `API_CLIENT_SECRET` as other API registrations. No separate
 photo credentials are needed: `offender-photo-api` is Spring's registration name, not an
 Auth client ID. That registration requests `read` and `write` scopes; its Auth client must
-allow both and have authority `ESUPERVISION__ESUPERVISION_UI`.
-Photo API currently checks that role for all operations, including upload and deletion,
-not individual scopes. Requesting `write` does not add scope enforcement.
+allow both and have authority `OFFENDER_PHOTO__RW` (and optionally, useful for dev/testing 
+`OFFENDER_PHOTO__PURGE__RW`). Photo API currently checks that role for all operations, 
+including upload and deletion, not individual scopes. Requesting `write` does not add scope enforcement.
 The photo API fixes upload URL expiry at five minutes, regardless of the client's requested duration.
 
 With the existing Auth, PostgreSQL and LocalStack containers running, start photo-api from its checkout:
@@ -179,10 +180,12 @@ curl --fail-with-body --silent --show-error \
   http://localhost:8085/v1/offenders/by-uuid/00000000-0000-0000-0000-000000000001/photo/reference/coords
 ```
 
-The coordinates endpoint does not require an uploaded photo. Then exercise an existing
+The coordinates endpoint does not require an uploaded photo. Send a request to
 esupervision API photo endpoint (/v2/offenders/{uuid}/proxy/photo) to verify the WebClient path as well.
-A token-endpoint error indicates a client/secret/grant/scope problem; Photo API 401 indicates
-token validation or Auth trust problems, while 403 indicates a missing role.
-After adding authorities or changing scopes, restart esupervision API to discard cached tokens.
+- A token-endpoint error indicates a client/secret/grant/scope problem
+- Photo API 401 indicates token validation or Auth trust problems, 
+- 403 indicates a missing role.
+
+- After adding authorities or changing scopes, restart esupervision API to discard cached tokens.
 The retry-on-401 filter does not fix a missing-role 403. Keep tokens and secrets out of logs
 and committed files.
