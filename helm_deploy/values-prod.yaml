@@ -33,7 +33,7 @@ generic-service:
     # The nightly eligibility sync job (suspended; run by hand) judges by the full rules but only logs
     # who it would stop. While it's a dry run the check in creation and reminder jobs still stop people
     # with no active sentence or in reset - see AppConfig.eligibilitySyncStopsPeople.
-    APP_OFFENDER_ELIGIBILITY_SYNC_RULE_SET: "OFFENDER_ELIGIBILITY"
+    APP_OFFENDER_ELIGIBILITY_SYNC_RULE_SET: "AUTO_STOP"
     APP_OFFENDER_ELIGIBILITY_SYNC_DRY_RUN: "true"
     APP_FEATURES_ESUP_1239: "true"
     APP_FEATURES_ESUP_1763: "true"
