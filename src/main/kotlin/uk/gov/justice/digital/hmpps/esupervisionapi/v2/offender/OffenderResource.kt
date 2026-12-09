@@ -49,6 +49,7 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OrganizationalUnit
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PartialOffenderReactivatedEvent
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PractitionerDetails
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.PractitionerReconciliationService
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.CheckinsStopped
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.EventAuditService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.OffenderAuditEventType
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.checkin.CheckinCreationService
@@ -151,7 +152,8 @@ class OffenderResource(
       "not found"
     }
     LOGGER.info("Found offender by CRN: crn={}, status={}, contactDetails={}", normalisedCrn, offender.status, detailsMesage)
-    return ResponseEntity.ok(offender.toSummaryDto(getOffenderPhotoUrl(offender), contactDetails))
+    val checkinsStopped = if (offender.status == OffenderStatus.INACTIVE) eventAuditService.findCheckinsStopped(offender.crn) else null
+    return ResponseEntity.ok(offender.toSummaryDto(getOffenderPhotoUrl(offender), contactDetails, checkinsStopped))
   }
 
   @PreAuthorize("hasRole('ROLE_ESUPERVISION__ESUPERVISION_UI')")
@@ -1134,9 +1136,15 @@ data class OffenderSummaryDto(
   val currentEvent: Long? = null,
   val photoUrl: String? = null,
   val details: OffenderSummaryDetails? = null,
+  @Schema(description = "Why online check ins were stopped. Only set by GET /v2/offenders/crn/{crn}, when the status is INACTIVE and the stop was recorded.")
+  val checkinsStopped: CheckinsStopped? = null,
 )
 
-private fun Offender.toSummaryDto(photoUrl: String? = null, contactDetails: ContactDetails? = null) = OffenderSummaryDto(
+private fun Offender.toSummaryDto(
+  photoUrl: String? = null,
+  contactDetails: ContactDetails? = null,
+  checkinsStopped: CheckinsStopped? = null,
+) = OffenderSummaryDto(
   uuid = uuid,
   crn = crn,
   status = status,
@@ -1158,6 +1166,7 @@ private fun Offender.toSummaryDto(photoUrl: String? = null, contactDetails: Cont
       dateOfDeath = it.dateOfDeath,
     )
   },
+  checkinsStopped = checkinsStopped,
 )
 
 /**

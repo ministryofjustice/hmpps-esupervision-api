@@ -4,10 +4,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.springframework.transaction.support.TransactionCallback
 import org.springframework.transaction.support.TransactionTemplate
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.CheckinReviewedEvent
@@ -89,6 +92,66 @@ class EventAuditServiceTest {
     service.recordOffenderEvent(OffenderAuditEventType.OFFENDER_DEACTIVATED, offender.dto(null), null, "reason")
 
     verify(auditRepository).save(any())
+  }
+
+  @Test
+  fun `records the practitioner message of a stop`() {
+    service.recordOffenderEvent(
+      OffenderAuditEventType.OFFENDER_AUTO_DEACTIVATED_INELIGIBLE,
+      offender.dto(null),
+      null,
+      "Eligibility rule IS_RECALLED found the offender ineligible for online check-ins.",
+      practitionerMessage = "has been recalled to prison",
+    )
+
+    val captor = argumentCaptor<EventAudit>()
+    verify(auditRepository).save(captor.capture())
+    assertEquals("has been recalled to prison", captor.firstValue.practitionerMessage)
+  }
+
+  @Test
+  fun `checkins stopped automatically gives the recorded practitioner message`() {
+    givenLatestStatusEvent(OffenderAuditEventType.OFFENDER_AUTO_DEACTIVATED_INELIGIBLE, practitionerMessage = "has been recalled to prison")
+
+    val stopped = service.findCheckinsStopped(offender.crn)
+
+    assertEquals(CheckinsStopped(clock.instant(), automated = true, reason = "has been recalled to prison"), stopped)
+  }
+
+  @Test
+  fun `checkins stopped automatically without a recorded message falls back to the wording for its type`() {
+    givenLatestStatusEvent(OffenderAuditEventType.OFFENDER_AUTO_DEACTIVATED_NO_ACTIVE_EVENTS)
+
+    assertEquals("has no active sentence", service.findCheckinsStopped(offender.crn)?.reason)
+  }
+
+  @Test
+  fun `checkins stopped by a practitioner gives no reason`() {
+    givenLatestStatusEvent(OffenderAuditEventType.OFFENDER_DEACTIVATED, practitionerMessage = null)
+
+    assertEquals(CheckinsStopped(clock.instant(), automated = false, reason = null), service.findCheckinsStopped(offender.crn))
+  }
+
+  @Test
+  fun `no checkins stopped when the latest status event is a restart`() {
+    givenLatestStatusEvent(OffenderAuditEventType.OFFENDER_REACTIVATED)
+
+    assertNull(service.findCheckinsStopped(offender.crn))
+  }
+
+  @Test
+  fun `no checkins stopped when nothing was recorded`() {
+    assertNull(service.findCheckinsStopped(offender.crn))
+  }
+
+  private fun givenLatestStatusEvent(eventType: OffenderAuditEventType, practitionerMessage: String? = null) {
+    val audit = EventAudit(
+      eventType = eventType.name,
+      occurredAt = clock.instant(),
+      crn = offender.crn,
+      practitionerMessage = practitionerMessage,
+    )
+    whenever(auditRepository.findFirstByCrnAndEventTypeInOrderByOccurredAtDesc(eq(offender.crn), anyOrNull())).thenReturn(audit)
   }
 
   @Test
