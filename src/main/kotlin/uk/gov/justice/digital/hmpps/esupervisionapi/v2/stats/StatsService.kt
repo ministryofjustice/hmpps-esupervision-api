@@ -45,6 +45,7 @@ data class StatsTotalsDto(
   val taskTimes: PractitionerTaskTimes = PractitionerTaskTimes(),
   val completionDays: CompletionDays = CompletionDays(),
   val deviceUse: DeviceUse = DeviceUse(),
+  val checkinActivity: CheckinActivityStats = CheckinActivityStats(),
 )
 
 data class StatsProviderDto(
@@ -74,6 +75,7 @@ data class StatsProviderDto(
   val taskTimes: PractitionerTaskTimes = PractitionerTaskTimes(),
   val completionDays: CompletionDays = CompletionDays(),
   val deviceUse: DeviceUse = DeviceUse(),
+  val checkinActivity: CheckinActivityStats = CheckinActivityStats(),
 )
 
 /**
@@ -122,6 +124,23 @@ data class DeviceUse(
   fun percentages() = counts().mapValues { (_, count) -> if (total > 0) count.toDouble() / total else 0.0 }
 }
 
+data class CheckinActivityStats(
+  val checkinsCancelledByPractitioner: Long = 0,
+  val peopleAutomaticallyStopped: Long = 0,
+  val peopleStoppedByPractitioner: Long = 0,
+  val peopleRestartedByPractitioner: Long = 0,
+  val peopleOnRecurringCheckins: Long = 0,
+  val peopleOnAdHocCheckins: Long = 0,
+) {
+  fun pctPeopleAutomaticallyStopped(signedUp: Long) = proportion(peopleAutomaticallyStopped, signedUp)
+  fun pctPeopleStoppedByPractitioner(signedUp: Long) = proportion(peopleStoppedByPractitioner, signedUp)
+  fun pctPeopleRestartedByPractitioner(signedUp: Long) = proportion(peopleRestartedByPractitioner, signedUp)
+  fun pctPeopleOnRecurringCheckins() = proportion(peopleOnRecurringCheckins, peopleOnRecurringCheckins + peopleOnAdHocCheckins)
+  fun pctPeopleOnAdHocCheckins() = proportion(peopleOnAdHocCheckins, peopleOnRecurringCheckins + peopleOnAdHocCheckins)
+
+  private fun proportion(count: Long, total: Long) = if (total > 0) count.toDouble() / total else 0.0
+}
+
 data class StatsDashboardDto(
   val total: StatsTotalsDto,
   val providers: List<StatsProviderDto>,
@@ -160,6 +179,7 @@ class StatsService(
 
     val allRows = statsSummaryRepository.getSummary(fromMonth, toMonth, "ALL")
     val providerRows = statsSummaryRepository.getSummary(fromMonth, toMonth, "PROVIDER")
+    val activityByProvider = statsSummaryRepository.getCheckinActivity(fromMonth, toMonth)
     val feedback = statsSummaryRepository.getFeedbackSummary(fromMonth, toMonth)
 
     val distributionByProvider = statsSummaryRepository
@@ -208,6 +228,7 @@ class StatsService(
         taskTimes = taskTimesByProvider["ALL"] ?: PractitionerTaskTimes(),
         completionDays = completionDaysByProvider["ALL"] ?: CompletionDays(),
         deviceUse = deviceUseByProvider["ALL"] ?: DeviceUse(),
+        checkinActivity = activityByProvider[null] ?: CheckinActivityStats(),
       )
     }
 
@@ -225,6 +246,7 @@ class StatsService(
         taskTimes = taskTimesByProvider[row.providerCode] ?: PractitionerTaskTimes(),
         completionDays = completionDaysByProvider[row.providerCode] ?: CompletionDays(),
         deviceUse = deviceUseByProvider[row.providerCode] ?: DeviceUse(),
+        checkinActivity = activityByProvider[row.providerCode.takeUnless { it == "ALL" }] ?: CheckinActivityStats(),
       )
     }
 

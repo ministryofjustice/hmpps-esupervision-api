@@ -25,6 +25,7 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.ExternalUserId
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.ManualIdVerificationResult
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.OffenderStatus
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.question.replacePlaceholder
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.CheckinActivityStats
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.CompletionDays
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.DeviceUse
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.PractitionerTaskTimes
@@ -850,6 +851,68 @@ class StatsSummaryRepository(
   private val jdbcTemplate: org.springframework.jdbc.core.JdbcTemplate,
   private val objectMapper: tools.jackson.databind.ObjectMapper,
 ) {
+  /**
+   * Counts distinct people and check-ins over the whole period. Schedule modes reflect the
+   * current verified population because the offender table stores only the latest mode.
+   */
+  fun getCheckinActivity(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, CheckinActivityStats> = jdbcTemplate.query(
+    """
+    WITH activity AS (
+      SELECT COALESCE(e.provider_code, prior.provider_code) AS provider_code,
+             e.crn, e.checkin_uuid, e.event_type, NULL AS checkin_mode
+      FROM event_audit_log_v2 e
+      LEFT JOIN LATERAL (
+        SELECT p.provider_code
+        FROM event_audit_log_v2 p
+        WHERE e.provider_code IS NULL AND p.crn = e.crn AND p.provider_code IS NOT NULL
+          AND p.occurred_at <= e.occurred_at
+        ORDER BY p.occurred_at DESC, p.id DESC
+        LIMIT 1
+      ) prior ON TRUE
+      WHERE e.occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+        AND e.occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+        AND e.event_type IN (
+          'CHECKIN_CANCELLED', 'OFFENDER_DEACTIVATED', 'OFFENDER_REACTIVATED',
+          'OFFENDER_AUTO_DEACTIVATED_CONTACT_SUSPENDED', 'OFFENDER_AUTO_DEACTIVATED_NO_ACTIVE_EVENTS',
+          'OFFENDER_AUTO_DEACTIVATED_SELECTED_EVENT_NO_LONGER_ACTIVE', 'OFFENDER_AUTO_DEACTIVATED_INELIGIBLE'
+        )
+      UNION ALL
+      SELECT latest.provider_code, o.crn, NULL, NULL, CAST(o.checkin_mode AS TEXT)
+      FROM offender_v2 o
+      JOIN LATERAL (
+        SELECT e.provider_code
+        FROM event_audit_log_v2 e
+        WHERE e.crn = o.crn AND e.provider_code IS NOT NULL
+        ORDER BY e.occurred_at DESC, e.id DESC
+        LIMIT 1
+      ) latest ON TRUE
+      WHERE o.status = 'VERIFIED'
+    )
+    SELECT provider_code,
+           COUNT(DISTINCT checkin_uuid) FILTER (WHERE event_type = 'CHECKIN_CANCELLED') AS cancelled,
+           COUNT(DISTINCT crn) FILTER (WHERE event_type LIKE 'OFFENDER_AUTO_DEACTIVATED_%') AS automatically_stopped,
+           COUNT(DISTINCT crn) FILTER (WHERE event_type = 'OFFENDER_DEACTIVATED') AS practitioner_stopped,
+           COUNT(DISTINCT crn) FILTER (WHERE event_type = 'OFFENDER_REACTIVATED') AS restarted,
+           COUNT(DISTINCT crn) FILTER (WHERE checkin_mode = 'SCHEDULED') AS recurring,
+           COUNT(DISTINCT crn) FILTER (WHERE checkin_mode = 'AD_HOC') AS ad_hoc
+    FROM activity
+    WHERE provider_code <> 'XXX'
+    GROUP BY GROUPING SETS ((provider_code), ())
+    """,
+    { rs, _ ->
+      rs.getString("provider_code") to CheckinActivityStats(
+        checkinsCancelledByPractitioner = rs.getLong("cancelled"),
+        peopleAutomaticallyStopped = rs.getLong("automatically_stopped"),
+        peopleStoppedByPractitioner = rs.getLong("practitioner_stopped"),
+        peopleRestartedByPractitioner = rs.getLong("restarted"),
+        peopleOnRecurringCheckins = rs.getLong("recurring"),
+        peopleOnAdHocCheckins = rs.getLong("ad_hoc"),
+      )
+    },
+    fromMonth,
+    toMonth,
+  ).toMap()
+
   /**
    * @param fromMonth inclusive
    * @param toMonth exclusive
