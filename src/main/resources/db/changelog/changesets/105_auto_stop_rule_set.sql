@@ -38,4 +38,11 @@ join (values
 ) as auto_stop(rule_order, code) on auto_stop.code = r.code
 where r.rule_set = 'OFFENDER_ELIGIBILITY';
 
+-- With no practitioner allocated there's no practitioner to have had a pilot case, so the Tier C
+-- rule would stop them for being unallocated. Only apply it once someone is allocated.
+update offender_eligibility_rule
+set applies_when_source = 'NDELIUS', applies_when_data_point = 'PRACTITIONER_ASSIGNED',
+    applies_when_operator = 'EQUALS', applies_when_comparison_value = 'true'
+where rule_set = 'AUTO_STOP' and code = 'IS_TIER_C';
+
 --rollback delete from offender_eligibility_rule where rule_set = 'AUTO_STOP';

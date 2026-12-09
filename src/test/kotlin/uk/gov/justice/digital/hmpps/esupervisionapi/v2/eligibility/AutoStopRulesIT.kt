@@ -16,7 +16,8 @@ import java.util.concurrent.CompletableFuture
  *  1. Anyone - no active sentence, suspended (in reset), recalled, final third.
  *  2. Signed up after the pilot (1 Oct 2026) - also no tier, not on a supervision package, or Tier C
  *     with a practitioner who has never had a pilot case.
- *  3. Nothing else stops anyone, a missing practitioner included.
+ *  3. Nothing else stops anyone, a missing practitioner included - Tier C only counts once someone
+ *     is allocated, as there's no practitioner yet to have had a pilot case.
  *
  * No practitioner answers are given: the sync has none, and none of these rules needs them.
  */
@@ -43,6 +44,20 @@ class AutoStopRulesIT : IntegrationTestBase() {
         "ON_SUPERVISION_PACKAGE" to "ESPSP",
         "PRACTITIONER_HAS_PILOT_CASE_TIER_C" to null,
         "IS_TIER_C" to "ESPIT",
+      ),
+    )
+  }
+
+  @Test
+  fun `only Tier C rules have an applies-when condition`() {
+    val conditions = ruleRepository.findByRuleSetAndEnabledTrueOrderByRuleOrderAsc(AUTO_STOP_RULE_SET)
+      .filter { it.appliesWhenSource != null }
+      .associate { it.code to "${it.appliesWhenSource}.${it.appliesWhenDataPoint} ${it.appliesWhenOperator} ${it.appliesWhenComparisonValue}" }
+
+    assertThat(conditions).containsExactlyInAnyOrderEntriesOf(
+      mapOf(
+        "PRACTITIONER_HAS_PILOT_CASE_TIER_C" to "TIER.TIER EQUALS C",
+        "IS_TIER_C" to "NDELIUS.PRACTITIONER_ASSIGNED EQUALS true",
       ),
     )
   }
@@ -126,6 +141,11 @@ class AutoStopRulesIT : IntegrationTestBase() {
     @Test
     fun `with no practitioner allocated, usually fixed within a day or two`() {
       assertThat(decideForBoth(tierD.copy(practitionerAssigned = false))).isEqualTo(kept(null))
+    }
+
+    @Test
+    fun `in Tier C with no practitioner allocated, so no practitioner to have had a pilot case`() {
+      assertThat(decideForBoth(tierC.copy(practitionerAssigned = false))).isEqualTo(kept(null))
     }
 
     @Test
