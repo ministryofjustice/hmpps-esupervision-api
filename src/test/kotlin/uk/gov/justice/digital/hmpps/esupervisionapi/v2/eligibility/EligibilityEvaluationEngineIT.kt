@@ -71,7 +71,7 @@ class EligibilityEvaluationEngineIT : IntegrationTestBase() {
 
   @Test
   fun `every rule that can stop check ins tells NDelius why`() {
-    listOf(DEFAULT_RULE_SET, "PILOT_2026_08").forEach { ruleSet ->
+    listOf(DEFAULT_RULE_SET, "PILOT_2026_08", EligibilityEvaluationEngine.AUTO_STOP_RULE_SET).forEach { ruleSet ->
       val rulingOut = eligibilityRuleRepository.findByRuleSetAndEnabledTrueOrderByRuleOrderAsc(ruleSet)
         .filter { it.outcomeOnMatch == EligibilityRuleOutcome.NOT_ELIGIBLE || it.outcomeOnNoMatch == EligibilityRuleOutcome.NOT_ELIGIBLE }
 

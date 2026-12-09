@@ -248,5 +248,8 @@ class EligibilityEvaluationEngine(
     const val MANUAL_SOURCE = "MANUAL"
     const val DEFAULT_RULE_SET = "OFFENDER_ELIGIBILITY"
     const val PILOT_RULE_SET = "PILOT_2026_08"
+
+    /** What the nightly eligibility sync stops people already signed up on; see changeset 105. */
+    const val AUTO_STOP_RULE_SET = "AUTO_STOP"
   }
 }

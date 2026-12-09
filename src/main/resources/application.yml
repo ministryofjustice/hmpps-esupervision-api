@@ -147,7 +147,7 @@ app:
     rule-set: ${APP_OFFENDER_ELIGIBILITY_RULE_SET:PILOT_2026_08}
     # nightly eligibility sync job - deliberately its own setting, so switching rule-set doesn't
     # change who the job deactivates
-    sync-rule-set: ${APP_OFFENDER_ELIGIBILITY_SYNC_RULE_SET:PILOT_2026_08}
+    sync-rule-set: ${APP_OFFENDER_ELIGIBILITY_SYNC_RULE_SET:AUTO_STOP}
     # when true the sync job logs who it would deactivate, but deactivates no one
     sync-dry-run: ${APP_OFFENDER_ELIGIBILITY_SYNC_DRY_RUN:false}
     # How long we wait before timing out the source request
