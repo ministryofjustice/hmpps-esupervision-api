@@ -42,6 +42,7 @@ data class StatsTotalsDto(
   val medianHoursToComplete: Double = 0.0,
   val p90HoursToComplete: Double = 0.0,
   val delayedSubmissions: Long = 0,
+  val checkinActivity: CheckinActivityStats = CheckinActivityStats(),
 )
 
 data class StatsProviderDto(
@@ -68,6 +69,7 @@ data class StatsProviderDto(
   val medianHoursToComplete: Double = 0.0,
   val p90HoursToComplete: Double = 0.0,
   val delayedSubmissions: Long = 0,
+  val checkinActivity: CheckinActivityStats = CheckinActivityStats(),
 )
 
 /**
@@ -79,6 +81,23 @@ data class SubmitTimeDistributionDto(
   val p90HoursToComplete: Double,
   val delayedSubmissions: Long,
 )
+
+data class CheckinActivityStats(
+  val checkinsCancelledByPractitioner: Long = 0,
+  val peopleAutomaticallyStopped: Long = 0,
+  val peopleStoppedByPractitioner: Long = 0,
+  val peopleRestartedByPractitioner: Long = 0,
+  val peopleOnRecurringCheckins: Long = 0,
+  val peopleOnAdHocCheckins: Long = 0,
+) {
+  fun pctPeopleAutomaticallyStopped(signedUp: Long) = proportion(peopleAutomaticallyStopped, signedUp)
+  fun pctPeopleStoppedByPractitioner(signedUp: Long) = proportion(peopleStoppedByPractitioner, signedUp)
+  fun pctPeopleRestartedByPractitioner(signedUp: Long) = proportion(peopleRestartedByPractitioner, signedUp)
+  fun pctPeopleOnRecurringCheckins() = proportion(peopleOnRecurringCheckins, peopleOnRecurringCheckins + peopleOnAdHocCheckins)
+  fun pctPeopleOnAdHocCheckins() = proportion(peopleOnAdHocCheckins, peopleOnRecurringCheckins + peopleOnAdHocCheckins)
+
+  private fun proportion(count: Long, total: Long) = if (total > 0) count.toDouble() / total else 0.0
+}
 
 data class StatsDashboardDto(
   val total: StatsTotalsDto,
@@ -113,6 +132,7 @@ class StatsService(
 
     val allRows = statsSummaryRepository.getSummary(fromMonth, toMonth, "ALL")
     val providerRows = statsSummaryRepository.getSummary(fromMonth, toMonth, "PROVIDER")
+    val activityByProvider = statsSummaryRepository.getCheckinActivity(fromMonth, toMonth)
     val feedback = statsSummaryRepository.getFeedbackSummary(fromMonth, toMonth)
 
     val distributionByProvider = statsSummaryRepository
@@ -154,6 +174,7 @@ class StatsService(
         medianHoursToComplete = allDistribution?.medianHoursToComplete ?: 0.0,
         p90HoursToComplete = allDistribution?.p90HoursToComplete ?: 0.0,
         delayedSubmissions = allDistribution?.delayedSubmissions ?: 0,
+        checkinActivity = activityByProvider[null] ?: CheckinActivityStats(),
       )
     }
 
@@ -163,6 +184,7 @@ class StatsService(
         medianHoursToComplete = distribution?.medianHoursToComplete ?: 0.0,
         p90HoursToComplete = distribution?.p90HoursToComplete ?: 0.0,
         delayedSubmissions = distribution?.delayedSubmissions ?: 0,
+        checkinActivity = activityByProvider[row.providerCode.takeUnless { it == "ALL" }] ?: CheckinActivityStats(),
       )
     }
 

@@ -24,7 +24,8 @@ class StatsResource(private val service: StatsService) {
   @Operation(
     summary = "Get system statistics",
     description = """
-    Returns aggregated system statistics.
+    Returns aggregated system statistics. The recurring and ad hoc split describes currently verified users.
+    Stop and restart percentages use the total sign-ups through the end of the selected range.
 
     Required Query params:
     - fromMonth=YYYY-MM&toMonth=YYYY-MM (where fromMonth inclusive, toMonth exclusive)
@@ -102,6 +103,17 @@ data class StatsBlock(
   val medianHoursToComplete: Double,
   val p90HoursToComplete: Double,
   val delayedSubmissions: Long,
+  val checkinsCancelledByPractitioner: Long = 0,
+  val peopleAutomaticallyStopped: Long = 0,
+  val peopleStoppedByPractitioner: Long = 0,
+  val peopleRestartedByPractitioner: Long = 0,
+  val peopleOnRecurringCheckins: Long = 0,
+  val peopleOnAdHocCheckins: Long = 0,
+  val pctPeopleAutomaticallyStopped: Double = 0.0,
+  val pctPeopleStoppedByPractitioner: Double = 0.0,
+  val pctPeopleRestartedByPractitioner: Double = 0.0,
+  val pctPeopleOnRecurringCheckins: Double = 0.0,
+  val pctPeopleOnAdHocCheckins: Double = 0.0,
 )
 
 data class ProviderStatsBlock(
@@ -128,6 +140,17 @@ data class ProviderStatsBlock(
   val medianHoursToComplete: Double,
   val p90HoursToComplete: Double,
   val delayedSubmissions: Long,
+  val checkinsCancelledByPractitioner: Long = 0,
+  val peopleAutomaticallyStopped: Long = 0,
+  val peopleStoppedByPractitioner: Long = 0,
+  val peopleRestartedByPractitioner: Long = 0,
+  val peopleOnRecurringCheckins: Long = 0,
+  val peopleOnAdHocCheckins: Long = 0,
+  val pctPeopleAutomaticallyStopped: Double = 0.0,
+  val pctPeopleStoppedByPractitioner: Double = 0.0,
+  val pctPeopleRestartedByPractitioner: Double = 0.0,
+  val pctPeopleOnRecurringCheckins: Double = 0.0,
+  val pctPeopleOnAdHocCheckins: Double = 0.0,
 )
 
 private fun StatsTotalsDto.toStatsBlock() = StatsBlock(
@@ -163,6 +186,17 @@ private fun StatsTotalsDto.toStatsBlock() = StatsBlock(
   medianHoursToComplete = medianHoursToComplete,
   p90HoursToComplete = p90HoursToComplete,
   delayedSubmissions = delayedSubmissions,
+  checkinsCancelledByPractitioner = checkinActivity.checkinsCancelledByPractitioner,
+  peopleAutomaticallyStopped = checkinActivity.peopleAutomaticallyStopped,
+  peopleStoppedByPractitioner = checkinActivity.peopleStoppedByPractitioner,
+  peopleRestartedByPractitioner = checkinActivity.peopleRestartedByPractitioner,
+  peopleOnRecurringCheckins = checkinActivity.peopleOnRecurringCheckins,
+  peopleOnAdHocCheckins = checkinActivity.peopleOnAdHocCheckins,
+  pctPeopleAutomaticallyStopped = checkinActivity.pctPeopleAutomaticallyStopped(totalSignedUp),
+  pctPeopleStoppedByPractitioner = checkinActivity.pctPeopleStoppedByPractitioner(totalSignedUp),
+  pctPeopleRestartedByPractitioner = checkinActivity.pctPeopleRestartedByPractitioner(totalSignedUp),
+  pctPeopleOnRecurringCheckins = checkinActivity.pctPeopleOnRecurringCheckins(),
+  pctPeopleOnAdHocCheckins = checkinActivity.pctPeopleOnAdHocCheckins(),
 )
 
 private fun StatsProviderDto.toProviderBlock() = ProviderStatsBlock(
@@ -189,4 +223,15 @@ private fun StatsProviderDto.toProviderBlock() = ProviderStatsBlock(
   medianHoursToComplete = medianHoursToComplete,
   p90HoursToComplete = p90HoursToComplete,
   delayedSubmissions = delayedSubmissions,
+  checkinsCancelledByPractitioner = checkinActivity.checkinsCancelledByPractitioner,
+  peopleAutomaticallyStopped = checkinActivity.peopleAutomaticallyStopped,
+  peopleStoppedByPractitioner = checkinActivity.peopleStoppedByPractitioner,
+  peopleRestartedByPractitioner = checkinActivity.peopleRestartedByPractitioner,
+  peopleOnRecurringCheckins = checkinActivity.peopleOnRecurringCheckins,
+  peopleOnAdHocCheckins = checkinActivity.peopleOnAdHocCheckins,
+  pctPeopleAutomaticallyStopped = checkinActivity.pctPeopleAutomaticallyStopped(totalSignedUp),
+  pctPeopleStoppedByPractitioner = checkinActivity.pctPeopleStoppedByPractitioner(totalSignedUp),
+  pctPeopleRestartedByPractitioner = checkinActivity.pctPeopleRestartedByPractitioner(totalSignedUp),
+  pctPeopleOnRecurringCheckins = checkinActivity.pctPeopleOnRecurringCheckins(),
+  pctPeopleOnAdHocCheckins = checkinActivity.pctPeopleOnAdHocCheckins(),
 )
