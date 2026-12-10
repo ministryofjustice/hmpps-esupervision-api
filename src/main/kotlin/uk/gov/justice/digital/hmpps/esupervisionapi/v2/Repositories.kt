@@ -1042,7 +1042,7 @@ class StatsSummaryRepository(
     require(fromMonth.isBefore(toMonth))
 
     val registerSql = """
-      SELECT COALESCE(provider_code, 'ALL') AS provider_code, AVG(hours) AS avg_hours
+      SELECT COALESCE(provider_code, 'ALL') AS provider_code, GROUPING(provider_code) AS is_total, AVG(hours) AS avg_hours
       FROM (
         SELECT e.provider_code, EXTRACT(EPOCH FROM (e.occurred_at - s.started_at)) / 3600.0 AS hours
         FROM event_audit_log_v2 e
@@ -1064,15 +1064,16 @@ class StatsSummaryRepository(
     """.trimIndent()
     val registerByProvider = jdbcTemplate.query(
       registerSql,
-      { rs, _ -> rs.getString("provider_code") to rs.getBigDecimal("avg_hours")?.toDouble() },
+      { rs, _ -> rs.statsKey() to rs.getBigDecimal("avg_hours")?.toDouble() },
       fromMonth,
       toMonth,
       MAX_REGISTRATION_HOURS,
-    ).toMap()
+    ).toStatsMap()
 
     val reviewSql = """
       SELECT
         COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
         AVG(time_to_review_hours) AS avg_submission_to_review,
         AVG(review_duration_hours) AS avg_review_duration
       FROM event_audit_log_v2
@@ -1086,14 +1087,14 @@ class StatsSummaryRepository(
     val reviewByProvider = jdbcTemplate.query(
       reviewSql,
       { rs, _ ->
-        rs.getString("provider_code") to Pair(
+        rs.statsKey() to Pair(
           rs.getBigDecimal("avg_submission_to_review")?.toDouble(),
           rs.getBigDecimal("avg_review_duration")?.toDouble(),
         )
       },
       fromMonth,
       toMonth,
-    ).toMap()
+    ).toStatsMap()
 
     return (registerByProvider.keys + reviewByProvider.keys).associateWith { provider ->
       PractitionerTaskTimes(
@@ -1116,6 +1117,7 @@ class StatsSummaryRepository(
     val sql = """
       SELECT
         COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
         COUNT(*) FILTER (WHERE day = 1) AS day1,
         COUNT(*) FILTER (WHERE day = 2) AS day2,
         COUNT(*) FILTER (WHERE day = 3) AS day3,
@@ -1135,7 +1137,7 @@ class StatsSummaryRepository(
     return jdbcTemplate.query(
       sql,
       { rs, _ ->
-        rs.getString("provider_code") to CompletionDays(
+        rs.statsKey() to CompletionDays(
           day1 = rs.getLong("day1"),
           day2 = rs.getLong("day2"),
           day3 = rs.getLong("day3"),
@@ -1144,7 +1146,7 @@ class StatsSummaryRepository(
       },
       fromMonth,
       toMonth,
-    ).toMap()
+    ).toStatsMap()
   }
 
   /**
@@ -1159,6 +1161,7 @@ class StatsSummaryRepository(
     val sql = """
       SELECT
         COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
         COUNT(*) FILTER (WHERE device_type = 'Smartphone') AS smartphone,
         COUNT(*) FILTER (WHERE device_type = 'Tablet') AS tablet,
         COUNT(*) FILTER (WHERE device_type = 'Desktop/Laptop') AS desktop_or_laptop,
@@ -1178,7 +1181,7 @@ class StatsSummaryRepository(
     return jdbcTemplate.query(
       sql,
       { rs, _ ->
-        rs.getString("provider_code") to DeviceUse(
+        rs.statsKey() to DeviceUse(
           smartphone = rs.getLong("smartphone"),
           tablet = rs.getLong("tablet"),
           desktopOrLaptop = rs.getLong("desktop_or_laptop"),
@@ -1187,12 +1190,20 @@ class StatsSummaryRepository(
       },
       fromMonth,
       toMonth,
-    ).toMap()
+    ).toStatsMap()
   }
 
   private companion object {
     /** Setups that take longer than this between starting and completing are ignored for the registration time, as they were most likely abandoned and resumed. */
     const val MAX_REGISTRATION_HOURS = 24
+
+    /**
+     * Key of a GROUPING SETS ((), (provider_code)) row: "ALL" for the total. A real provider whose code is "ALL"
+     * would clash with the total, so such provider rows get a null key and are dropped by [toStatsMap].
+     */
+    private fun ResultSet.statsKey(): String? = if (getInt("is_total") == 1) "ALL" else getString("provider_code").takeUnless { it == "ALL" }
+
+    private fun <T> List<Pair<String?, T>>.toStatsMap(): Map<String, T> = mapNotNull { (key, value) -> key?.let { it to value } }.toMap()
 
     /**
      * Submissions whose start->submit gap exceeds this many hours are counted as delayed (the offender starting check-in,

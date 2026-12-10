@@ -73,6 +73,17 @@ class DashboardTimingAndDeviceStatsIT : IntegrationTestBase() {
   }
 
   @Test
+  fun `a provider code named ALL does not replace the total`() {
+    val wideTo = to.plusDays(1)
+    submitted("N03", due = "2026-11-10", at = "2026-11-10T12:00:00Z", device = "Smartphone")
+    submitted("N03", due = "2026-11-10", at = "2026-11-10T13:00:00Z", device = "Smartphone")
+    submitted("ALL", due = "2026-11-10", at = "2026-11-10T14:00:00Z", device = "Tablet")
+
+    assertEquals(3L, statsSummaryRepository.getCompletionDays(from, wideTo).getValue("ALL").totalCompleted)
+    assertEquals(3L, statsSummaryRepository.getDeviceUse(from, wideTo).getValue("ALL").let { it.smartphone + it.tablet })
+  }
+
+  @Test
   fun `no data gives empty results`() {
     val emptyFrom = LocalDate.of(2020, 1, 1)
     val emptyTo = LocalDate.of(2020, 2, 1)
