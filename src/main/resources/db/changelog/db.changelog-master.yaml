@@ -207,3 +207,5 @@ databaseChangeLog:
       file: db/changelog/changesets/103_recalled_eligibility_message.sql
   - include:
       file: db/changelog/changesets/104_active_sentence_and_tier_eligibility_messages.sql
+  - include:
+      file: db/changelog/changesets/105_drop_legacy_eligibility_message_columns.sql
