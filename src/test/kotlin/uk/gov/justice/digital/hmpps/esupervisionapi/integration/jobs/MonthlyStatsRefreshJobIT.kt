@@ -344,6 +344,33 @@ class MonthlyStatsRefreshJobIT : IntegrationTestBase() {
   }
 
   @Test
+  fun `a provider with no activity in the selected months still shows its totals`() {
+    jdbcTemplate.update(
+      """
+      INSERT INTO event_audit_log_v2 (id, event_type, occurred_at, crn, practitioner_id, provider_code, provider_description)
+      VALUES
+        (1, 'SETUP_COMPLETED', '2026-01-05T10:00:00Z', 'X000001', 'P1', 'N03', 'Wales'),
+        (2, 'SETUP_COMPLETED', '2026-01-06T10:00:00Z', 'X000002', 'P1', 'N03', 'Wales'),
+        (3, 'OFFENDER_AUTO_DEACTIVATED_NO_ACTIVE_EVENTS', '2026-01-11T10:00:00Z', 'X000002', 'P1', NULL, NULL),
+        (4, 'SETUP_COMPLETED', '2026-02-05T10:00:00Z', 'X000003', 'P1', 'N04', 'Midlands')
+      """,
+    )
+
+    val job = MonthlyStatsRefreshJob(jdbcTemplate, fixedClock)
+    job.refresh(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1))
+
+    val february = statsSummaryRepository.getSummary(LocalDate.of(2026, 2, 1), LocalDate.of(2026, 3, 1), "PROVIDER")
+    val wales = february.single { it.providerCode == "N03" }
+
+    assertEquals(2, wales.totalSignedUp)
+    assertEquals(1, wales.totalActiveUsers)
+    assertEquals(1, wales.totalInactiveUsers)
+    assertEquals(0, wales.completedCheckins)
+    assertEquals(0, wales.signedUp)
+    assertEquals(1, february.single { it.providerCode == "N04" }.totalSignedUp)
+  }
+
+  @Test
   fun `refresh keeps a provider that has no description`() {
     jdbcTemplate.update(
       """
