@@ -25,6 +25,9 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.ExternalUserId
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.ManualIdVerificationResult
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.OffenderStatus
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.question.replacePlaceholder
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.CompletionDays
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.DeviceUse
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.PractitionerTaskTimes
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.StatsProviderDto
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.SubmitTimeDistributionDto
 import java.lang.reflect.ParameterizedType
@@ -962,7 +965,172 @@ class StatsSummaryRepository(
     )
   }
 
+  /**
+   * Average practitioner task times, keyed by provider code (or "ALL"):
+   * - registering a person: setup start -> SETUP_COMPLETED. Setups without a (plausible) start time are ignored
+   * - submission -> review started, and review started -> reviewed, from CHECKIN_REVIEWED events
+   *
+   * A value is null when there is no data for it.
+   *
+   * Cached (on fromMonth/toMonth) - TTL 6h
+   */
+  @Cacheable("stats.practitioner-task-times")
+  fun getPractitionerTaskTimes(fromMonth: LocalDate, toMonth: LocalDate): Map<String, PractitionerTaskTimes> {
+    require(fromMonth.isBefore(toMonth))
+
+    val registerSql = """
+      SELECT COALESCE(provider_code, 'ALL') AS provider_code, AVG(hours) AS avg_hours
+      FROM (
+        SELECT e.provider_code, EXTRACT(EPOCH FROM (e.occurred_at - s.started_at)) / 3600.0 AS hours
+        FROM event_audit_log_v2 e
+        JOIN offender_v2 o ON o.crn = e.crn
+        JOIN LATERAL (
+          SELECT started_at FROM offender_setup_v2
+          WHERE offender_id = o.id AND started_at IS NOT NULL AND started_at <= e.occurred_at
+          ORDER BY started_at DESC
+          LIMIT 1
+        ) s ON TRUE
+        WHERE e.event_type = 'SETUP_COMPLETED'
+          AND e.occurred_at >= ?
+          AND e.occurred_at < ?
+          AND e.provider_code <> 'XXX'
+          AND e.provider_code IS NOT NULL
+      ) setups
+      WHERE hours > 0 AND hours <= ?
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    val registerByProvider = jdbcTemplate.query(
+      registerSql,
+      { rs, _ -> rs.getString("provider_code") to rs.getBigDecimal("avg_hours")?.toDouble() },
+      fromMonth,
+      toMonth,
+      MAX_REGISTRATION_HOURS,
+    ).toMap()
+
+    val reviewSql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        AVG(time_to_review_hours) AS avg_submission_to_review,
+        AVG(review_duration_hours) AS avg_review_duration
+      FROM event_audit_log_v2
+      WHERE event_type = 'CHECKIN_REVIEWED'
+        AND occurred_at >= ?
+        AND occurred_at < ?
+        AND provider_code <> 'XXX'
+        AND provider_code IS NOT NULL
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    val reviewByProvider = jdbcTemplate.query(
+      reviewSql,
+      { rs, _ ->
+        rs.getString("provider_code") to Pair(
+          rs.getBigDecimal("avg_submission_to_review")?.toDouble(),
+          rs.getBigDecimal("avg_review_duration")?.toDouble(),
+        )
+      },
+      fromMonth,
+      toMonth,
+    ).toMap()
+
+    return (registerByProvider.keys + reviewByProvider.keys).associateWith { provider ->
+      PractitionerTaskTimes(
+        avgHoursToRegister = registerByProvider[provider],
+        avgHoursFromSubmissionToReview = reviewByProvider[provider]?.first,
+        avgHoursToReview = reviewByProvider[provider]?.second,
+      )
+    }
+  }
+
+  /**
+   * Completed check-ins by the day they were submitted: day 1 is the due date, then the following two days
+   * (the submission window is 72h). Keyed by provider code (or "ALL").
+   *
+   * Cached (on fromMonth/toMonth) - TTL 6h
+   */
+  @Cacheable("stats.completion-days")
+  fun getCompletionDays(fromMonth: LocalDate, toMonth: LocalDate): Map<String, CompletionDays> {
+    require(fromMonth.isBefore(toMonth))
+    val sql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        COUNT(*) FILTER (WHERE day = 1) AS day1,
+        COUNT(*) FILTER (WHERE day = 2) AS day2,
+        COUNT(*) FILTER (WHERE day = 3) AS day3,
+        COUNT(*) AS total_completed
+      FROM (
+        SELECT provider_code, ((occurred_at AT TIME ZONE 'Europe/London')::date - checkin_due_date + 1) AS day
+        FROM event_audit_log_v2
+        WHERE event_type = 'CHECKIN_SUBMITTED'
+          AND occurred_at >= ?
+          AND occurred_at < ?
+          AND checkin_due_date IS NOT NULL
+          AND provider_code <> 'XXX'
+          AND provider_code IS NOT NULL
+      ) submissions
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    return jdbcTemplate.query(
+      sql,
+      { rs, _ ->
+        rs.getString("provider_code") to CompletionDays(
+          day1 = rs.getLong("day1"),
+          day2 = rs.getLong("day2"),
+          day3 = rs.getLong("day3"),
+          totalCompleted = rs.getLong("total_completed"),
+        )
+      },
+      fromMonth,
+      toMonth,
+    ).toMap()
+  }
+
+  /**
+   * Completed check-ins by the device used, as reported by the check-in UI in the survey (`device.deviceType`).
+   * Check-ins without a recognised device type count as data missing. Keyed by provider code (or "ALL").
+   *
+   * Cached (on fromMonth/toMonth) - TTL 6h
+   */
+  @Cacheable("stats.device-use")
+  fun getDeviceUse(fromMonth: LocalDate, toMonth: LocalDate): Map<String, DeviceUse> {
+    require(fromMonth.isBefore(toMonth))
+    val sql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        COUNT(*) FILTER (WHERE device_type = 'Smartphone') AS smartphone,
+        COUNT(*) FILTER (WHERE device_type = 'Tablet') AS tablet,
+        COUNT(*) FILTER (WHERE device_type = 'Desktop/Laptop') AS desktop_or_laptop,
+        COUNT(*) FILTER (WHERE device_type IS NULL OR device_type NOT IN ('Smartphone', 'Tablet', 'Desktop/Laptop')) AS data_missing
+      FROM (
+        SELECT e.provider_code, c.survey_response -> 'device' ->> 'deviceType' AS device_type
+        FROM event_audit_log_v2 e
+        JOIN offender_checkin_v2 c ON c.uuid = e.checkin_uuid
+        WHERE e.event_type = 'CHECKIN_SUBMITTED'
+          AND e.occurred_at >= ?
+          AND e.occurred_at < ?
+          AND e.provider_code <> 'XXX'
+          AND e.provider_code IS NOT NULL
+      ) submissions
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    return jdbcTemplate.query(
+      sql,
+      { rs, _ ->
+        rs.getString("provider_code") to DeviceUse(
+          smartphone = rs.getLong("smartphone"),
+          tablet = rs.getLong("tablet"),
+          desktopOrLaptop = rs.getLong("desktop_or_laptop"),
+          dataMissing = rs.getLong("data_missing"),
+        )
+      },
+      fromMonth,
+      toMonth,
+    ).toMap()
+  }
+
   private companion object {
+    /** Setups that take longer than this between starting and completing are ignored for the registration time, as they were most likely abandoned and resumed. */
+    const val MAX_REGISTRATION_HOURS = 24
+
     /**
      * Submissions whose start->submit gap exceeds this many hours are counted as delayed (the offender starting check-in,
      * validated their identity then submitted much later), and should not contribute to the average time to complete a check-in.

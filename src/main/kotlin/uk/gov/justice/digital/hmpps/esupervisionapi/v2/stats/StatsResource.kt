@@ -102,6 +102,17 @@ data class StatsBlock(
   val medianHoursToComplete: Double,
   val p90HoursToComplete: Double,
   val delayedSubmissions: Long,
+  val avgHoursToRegister: Double?,
+  val avgHoursFromSubmissionToReview: Double?,
+  val avgHoursToReview: Double?,
+  val completedOnDay1: Long,
+  val completedOnDay2: Long,
+  val completedOnDay3: Long,
+  val pctCompletedOnDay1: Double,
+  val pctCompletedOnDay2: Double,
+  val pctCompletedOnDay3: Double,
+  val deviceCounts: Map<String, Long>,
+  val devicePct: Map<String, Double>,
 )
 
 data class ProviderStatsBlock(
@@ -128,6 +139,17 @@ data class ProviderStatsBlock(
   val medianHoursToComplete: Double,
   val p90HoursToComplete: Double,
   val delayedSubmissions: Long,
+  val avgHoursToRegister: Double?,
+  val avgHoursFromSubmissionToReview: Double?,
+  val avgHoursToReview: Double?,
+  val completedOnDay1: Long,
+  val completedOnDay2: Long,
+  val completedOnDay3: Long,
+  val pctCompletedOnDay1: Double,
+  val pctCompletedOnDay2: Double,
+  val pctCompletedOnDay3: Double,
+  val deviceCounts: Map<String, Long>,
+  val devicePct: Map<String, Double>,
 )
 
 private fun StatsTotalsDto.toStatsBlock() = StatsBlock(
@@ -163,6 +185,17 @@ private fun StatsTotalsDto.toStatsBlock() = StatsBlock(
   medianHoursToComplete = medianHoursToComplete,
   p90HoursToComplete = p90HoursToComplete,
   delayedSubmissions = delayedSubmissions,
+  avgHoursToRegister = taskTimes.avgHoursToRegister,
+  avgHoursFromSubmissionToReview = taskTimes.avgHoursFromSubmissionToReview,
+  avgHoursToReview = taskTimes.avgHoursToReview,
+  completedOnDay1 = completionDays.day1,
+  completedOnDay2 = completionDays.day2,
+  completedOnDay3 = completionDays.day3,
+  pctCompletedOnDay1 = completionDays.pct(completionDays.day1),
+  pctCompletedOnDay2 = completionDays.pct(completionDays.day2),
+  pctCompletedOnDay3 = completionDays.pct(completionDays.day3),
+  deviceCounts = deviceUse.counts(),
+  devicePct = deviceUse.percentages(),
 )
 
 private fun StatsProviderDto.toProviderBlock() = ProviderStatsBlock(
@@ -189,4 +222,15 @@ private fun StatsProviderDto.toProviderBlock() = ProviderStatsBlock(
   medianHoursToComplete = medianHoursToComplete,
   p90HoursToComplete = p90HoursToComplete,
   delayedSubmissions = delayedSubmissions,
+  avgHoursToRegister = taskTimes.avgHoursToRegister,
+  avgHoursFromSubmissionToReview = taskTimes.avgHoursFromSubmissionToReview,
+  avgHoursToReview = taskTimes.avgHoursToReview,
+  completedOnDay1 = completionDays.day1,
+  completedOnDay2 = completionDays.day2,
+  completedOnDay3 = completionDays.day3,
+  pctCompletedOnDay1 = completionDays.pct(completionDays.day1),
+  pctCompletedOnDay2 = completionDays.pct(completionDays.day2),
+  pctCompletedOnDay3 = completionDays.pct(completionDays.day3),
+  deviceCounts = deviceUse.counts(),
+  devicePct = deviceUse.percentages(),
 )

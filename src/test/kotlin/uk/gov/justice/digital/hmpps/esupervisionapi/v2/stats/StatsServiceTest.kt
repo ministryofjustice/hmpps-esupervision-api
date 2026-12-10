@@ -82,10 +82,8 @@ class StatsServiceTest {
 
     val result = service.getStatsForMonths(from, to)
 
-    listOf(result.total.signedUp to result.providers.single().signedUp).forEach {
-      assertEquals(1000L, it.first)
-      assertEquals(1000L, it.second)
-    }
+    assertEquals(1000L, result.total.signedUp)
+    assertEquals(1000L, result.providers.single().signedUp)
     assertEquals(400L, result.total.activeUsers)
     assertEquals(600L, result.total.inactiveUsers)
     assertEquals(0.4, result.total.pctActiveUsers)
@@ -96,5 +94,34 @@ class StatsServiceTest {
     assertEquals(0.6, result.providers.single().pctInactiveUsers)
     assertEquals(7L, result.total.completedCheckins)
     assertEquals(3L, result.total.notCompletedOnTime)
+  }
+
+  @Test
+  fun `task times, completion days and device use are attached to the total and the matching provider`() {
+    val from = LocalDate.parse("2026-11-01")
+    val to = LocalDate.parse("2026-12-01")
+    whenever(statsSummaryRepository.getSummary(from, to, "ALL")).thenReturn(listOf(summaryRow("ALL")))
+    whenever(statsSummaryRepository.getSummary(from, to, "PROVIDER")).thenReturn(listOf(summaryRow("N07"), summaryRow("N03")))
+    whenever(statsSummaryRepository.getFeedbackSummary(from, to)).thenReturn(
+      TotalFeedbackSummary(0, emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap()),
+    )
+    whenever(statsSummaryRepository.getSubmitTimeDistribution(any(), any())).thenReturn(emptyList())
+    whenever(statsSummaryRepository.getPractitionerTaskTimes(from, to)).thenReturn(
+      mapOf("ALL" to PractitionerTaskTimes(1.0, 2.0, 3.0), "N07" to PractitionerTaskTimes(4.0, null, 6.0)),
+    )
+    whenever(statsSummaryRepository.getCompletionDays(from, to)).thenReturn(
+      mapOf("ALL" to CompletionDays(day1 = 3, day2 = 1, day3 = 0, totalCompleted = 4)),
+    )
+    whenever(statsSummaryRepository.getDeviceUse(from, to)).thenReturn(
+      mapOf("ALL" to DeviceUse(smartphone = 3, tablet = 1)),
+    )
+
+    val result = service.getStatsForMonths(from, to)
+
+    assertEquals(PractitionerTaskTimes(1.0, 2.0, 3.0), result.total.taskTimes)
+    assertEquals(0.75, result.total.completionDays.pct(result.total.completionDays.day1))
+    assertEquals(mapOf("smartphone" to 0.75, "tablet" to 0.25, "desktopOrLaptop" to 0.0, "dataMissing" to 0.0), result.total.deviceUse.percentages())
+    assertEquals(PractitionerTaskTimes(4.0, null, 6.0), result.providers.first { it.providerCode == "N07" }.taskTimes)
+    assertEquals(PractitionerTaskTimes(), result.providers.first { it.providerCode == "N03" }.taskTimes)
   }
 }
