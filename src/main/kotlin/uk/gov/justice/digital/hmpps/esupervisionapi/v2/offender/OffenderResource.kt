@@ -43,6 +43,7 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.INdiliusApiClient
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.Name
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.Offender
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderCheckinRepository
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderDto
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderPersistenceService
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderRepository
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OrganizationalUnit
@@ -882,7 +883,7 @@ their preferred contact method.""",
       } else {
         saved.firstCheckin
       }
-      UpdatedOffenderDetails(offenderBefore, saved, saved.toSummaryDto(), todayIsOccupied, todayUnavailable, notificationDate, cancelledAdHocBooking)
+      UpdatedOffenderDetails(offenderBefore, saved, saved.toSummaryDto(), saved.dto(), todayIsOccupied, todayUnavailable, notificationDate, cancelledAdHocBooking)
     }
 
     val result = updateResult ?: return ResponseEntity.noContent().build()
@@ -931,14 +932,14 @@ their preferred contact method.""",
           if (contactDetails != null) {
             if (frequencyChanged || offenderAfter.mode != CheckinMode.AD_HOC) {
               val notificationDate = if (createdToday) offenderAfter.firstCheckin else result.notificationDate
-              notificationService.sendCheckinScheduleChangedNotification(result.offender, frequencyChanged, contactDetails, notificationDate)
+              notificationService.sendCheckinScheduleChangedNotification(offenderInfo.id, result.notificationOffender, frequencyChanged, contactDetails, notificationDate)
             }
             val adHocDate = offenderAfter.firstCheckin
             if (!createdToday && offenderAfter.mode == CheckinMode.AD_HOC && adHocDate != null) {
               if (adHocDate == clock.today() && result.todayUnavailable) {
                 LOGGER.warn("Skipping ad hoc scheduling notification for offender {}: today's check-in date is unavailable", offenderInfo.crn)
               } else if (!frequencyChanged && !result.cancelledAdHocBooking && result.offenderBefore.firstCheckin?.let { !it.isBefore(clock.today()) } == true) {
-                notificationService.sendCheckinScheduleChangedNotification(result.offender, false, contactDetails, adHocDate)
+                notificationService.sendCheckinScheduleChangedNotification(offenderInfo.id, result.notificationOffender, false, contactDetails, adHocDate)
               } else {
                 notificationService.sendAdHocCheckinScheduledNotification(result.offender, contactDetails, adHocDate)
               }
@@ -1031,7 +1032,7 @@ their preferred contact method.""",
         } else {
           throw ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Check-in schedule cannot be updated: possibly too late to assign questions")
         }
-        PreviousAdHocBooking(lockedOffender, previousDate, cancelled)
+        PreviousAdHocBooking(lockedOffender, lockedOffender.dto(), previousDate, cancelled)
       },
     ) { "Ad hoc check-in scheduling transaction returned no result" }
     val updatedOffender = previousBooking.offender
@@ -1040,7 +1041,7 @@ their preferred contact method.""",
     val shouldNotifyScheduledDate = previousBooking.date != request.firstCheckin || previousBooking.cancelled
     if (shouldNotifyScheduledDate) {
       if (!previousBooking.cancelled && previousBooking.date?.let { !it.isBefore(today) } == true) {
-        notificationService.sendCheckinScheduleChangedNotification(updatedOffender, false, contactDetails, request.firstCheckin)
+        notificationService.sendCheckinScheduleChangedNotification(offenderId, previousBooking.notificationOffender, false, contactDetails, request.firstCheckin)
       } else {
         notificationService.sendAdHocCheckinScheduledNotification(updatedOffender, contactDetails, request.firstCheckin)
       }
@@ -1380,6 +1381,7 @@ private data class UpdatedOffenderDetails(
   val offenderBefore: OffenderSummaryDto,
   val offender: Offender,
   val offenderAfter: OffenderSummaryDto,
+  val notificationOffender: OffenderDto,
   val todayIsOccupied: Boolean,
   val todayUnavailable: Boolean,
   val notificationDate: LocalDate?,
@@ -1388,6 +1390,7 @@ private data class UpdatedOffenderDetails(
 
 private data class PreviousAdHocBooking(
   val offender: Offender,
+  val notificationOffender: OffenderDto,
   val date: LocalDate?,
   val cancelled: Boolean,
 )

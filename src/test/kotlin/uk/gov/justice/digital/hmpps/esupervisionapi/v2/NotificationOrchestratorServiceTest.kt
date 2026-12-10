@@ -221,7 +221,7 @@ class NotificationOrchestratorServiceTest {
     whenever(notificationPersistence.saveNotifications(any())).thenReturn(listOf(notification))
     whenever(notifyGateway.send(any(), any(), any(), any(), any())).thenReturn(UUID.randomUUID())
 
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true, contactDetails, LocalDate.of(2025, 12, 17))
+    service.sendCheckinScheduleChangedNotification(offender.id, offender.dto(), frequencyChanged = true, contactDetails, LocalDate.of(2025, 12, 17))
 
     verify(notificationPersistence).buildOffenderNotifications(
       eq(offender.id),
@@ -266,7 +266,7 @@ class NotificationOrchestratorServiceTest {
     whenever(notificationPersistence.saveNotifications(any())).thenReturn(listOf(notification))
     whenever(notifyGateway.send(any(), any(), any(), any(), any())).thenReturn(UUID.randomUUID())
 
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = false, contactDetails, offender.firstCheckin)
+    service.sendCheckinScheduleChangedNotification(offender.id, offender.dto(), frequencyChanged = false, contactDetails, offender.firstCheckin)
 
     verify(notifyGateway).send(
       eq("SMS"),
@@ -301,7 +301,7 @@ class NotificationOrchestratorServiceTest {
     whenever(notificationPersistence.saveNotifications(any())).thenReturn(listOf(notification))
     whenever(notifyGateway.send(any(), any(), any(), any(), any())).thenReturn(UUID.randomUUID())
 
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true, contactDetails, offender.firstCheckin)
+    service.sendCheckinScheduleChangedNotification(offender.id, offender.dto(), frequencyChanged = true, contactDetails, offender.firstCheckin)
 
     verify(notificationPersistence).buildOffenderNotifications(
       eq(offender.id),
@@ -343,7 +343,7 @@ class NotificationOrchestratorServiceTest {
     whenever(notificationPersistence.saveNotifications(any())).thenReturn(listOf(notification))
     whenever(notifyGateway.send(any(), any(), any(), any(), any())).thenReturn(UUID.randomUUID())
 
-    service.sendCheckinScheduleChangedNotification(offender, frequencyChanged = true, contactDetails, offender.firstCheckin)
+    service.sendCheckinScheduleChangedNotification(offender.id, offender.dto(), frequencyChanged = true, contactDetails, offender.firstCheckin)
 
     verify(notificationPersistence).buildOffenderNotifications(
       eq(offender.id),

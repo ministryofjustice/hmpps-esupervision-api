@@ -22,6 +22,7 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.INdiliusApiClient
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.Offender
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderCheckin
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderDeactivatedEvent
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderDto
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderReactivatedEvent
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.OffenderSetupDto
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.audit.EventAuditService
@@ -388,7 +389,8 @@ class NotificationOrchestratorService(
 
   /** Notify the POP when their next check-in date or recurring frequency changes. */
   fun sendCheckinScheduleChangedNotification(
-    offender: Offender,
+    offenderId: Long,
+    offender: OffenderDto,
     frequencyChanged: Boolean,
     contactDetails: ContactDetails,
     nextCheckinDate: LocalDate?,
@@ -421,15 +423,14 @@ class NotificationOrchestratorService(
               AD_HOC_SCHEDULE_CHANGE_FREQUENCY_TEXT
             } else {
               scheduleChangeFrequencyText(
-                requireNotNull(offender.checkinInterval) { "interval must be present for scheduled checkins" }
-                  .let { CheckinInterval.fromDuration(it) },
+                requireNotNull(offender.checkinInterval) { "interval must be present for scheduled checkins" },
               )
             },
           )
         }
       }
       val notifications = notificationPersistence.buildOffenderNotifications(
-        offenderId = offender.id,
+        offenderId = offenderId,
         crn = offender.crn,
         contactPreference = offender.contactPreference,
         contactDetails = contactDetails,

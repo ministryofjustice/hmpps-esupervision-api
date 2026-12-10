@@ -15,6 +15,7 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.inOrder
@@ -1105,8 +1106,35 @@ class OffenderResourceTest {
       ),
     )
 
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, updatedDate)
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, updatedDate)
     verify(ndiliusApiClient, times(1)).getContactDetailsStrict(offender.crn)
+  }
+
+  @Test
+  fun `updateDetails - notification uses saved schedule when offender is refreshed afterwards`() {
+    val offender = createOffender(UUID.randomUUID(), OffenderStatus.VERIFIED).apply {
+      firstCheckin = clock.today().plusDays(7)
+    }
+    val updatedDate = clock.today().plusDays(14)
+    val contactDetails = makeContactDetails(offender.crn)
+    val savedSnapshot = offender.dto().copy(firstCheckin = updatedDate, checkinInterval = CheckinInterval.TWO_WEEKS)
+    stubUpdateInfo(offender)
+    whenever(offenderRepository.findByIdForUpdate(offender.id)).thenReturn(Optional.of(offender))
+    whenever(offenderRepository.save(offender)).thenReturn(offender)
+    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(contactDetails)
+    doAnswer {
+      offender.mode = CheckinMode.AD_HOC
+      offender.checkinInterval = null
+      offender.firstCheckin = null
+      offender.contactPreference = ContactPreference.EMAIL
+    }.whenever(upcomingCheckinService).scheduleNext(offender.id)
+
+    resource.updateDetails(
+      offender.uuid,
+      OffenderDetailsUpdateRequest(CheckinScheduleUpdateRequest("XYZ0111", updatedDate, CheckinInterval.TWO_WEEKS)),
+    )
+
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, savedSnapshot, true, contactDetails, updatedDate)
   }
 
   @Test
@@ -1125,7 +1153,7 @@ class OffenderResourceTest {
 
     assertEquals(HttpStatus.OK, result.statusCode)
     verify(checkinCreationService).createCheckin(offender.uuid, clock.today(), "XYZ0111")
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
     verify(ndiliusApiClient, never()).getContactDetailsStrict(any())
   }
 
@@ -1145,7 +1173,7 @@ class OffenderResourceTest {
       OffenderDetailsUpdateRequest(CheckinScheduleUpdateRequest("XYZ0111", clock.today(), CheckinInterval.TWO_WEEKS)),
     )
 
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today())
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today())
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
   }
 
@@ -1167,7 +1195,7 @@ class OffenderResourceTest {
 
     assertEquals(HttpStatus.OK, result.statusCode)
     verify(checkinCreationService).createCheckin(offender.uuid, clock.today(), "XYZ0111")
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today())
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today())
   }
 
   @ParameterizedTest
@@ -1206,7 +1234,7 @@ class OffenderResourceTest {
 
     verify(checkinCreationService, never()).createCheckin(any(), any(), any())
     val frequencyChanged = interval != CheckinInterval.WEEKLY
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, frequencyChanged, contactDetails, clock.today().plusWeeks(weeks * 2))
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), frequencyChanged, contactDetails, clock.today().plusWeeks(weeks * 2))
   }
 
   @Test
@@ -1235,7 +1263,7 @@ class OffenderResourceTest {
       OffenderDetailsUpdateRequest(CheckinScheduleUpdateRequest("XYZ0111", clock.today(), CheckinInterval.TWO_WEEKS)),
     )
 
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today().plusWeeks(2))
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today().plusWeeks(2))
   }
 
   @Test
@@ -1264,7 +1292,7 @@ class OffenderResourceTest {
       OffenderDetailsUpdateRequest(CheckinScheduleUpdateRequest("XYZ0111", clock.today(), CheckinInterval.TWO_WEEKS)),
     )
 
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today())
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today())
   }
 
   @Test
@@ -1300,7 +1328,7 @@ class OffenderResourceTest {
     )
 
     verify(checkinCreationService, never()).createCheckin(any(), any(), any())
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today())
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today())
   }
 
   @Test
@@ -1328,7 +1356,7 @@ class OffenderResourceTest {
     )
 
     verify(checkinCreationService, never()).createCheckin(any(), any(), any())
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today())
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today())
   }
 
   @Test
@@ -1349,7 +1377,7 @@ class OffenderResourceTest {
       ),
     )
 
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, false, contactDetails, nextDate)
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), false, contactDetails, nextDate)
   }
 
   @Test
@@ -1366,7 +1394,7 @@ class OffenderResourceTest {
       ),
     )
 
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
     verify(ndiliusApiClient, never()).getContactDetailsStrict(any())
   }
 
@@ -1389,7 +1417,7 @@ class OffenderResourceTest {
     assertEquals(HttpStatus.OK, result.statusCode)
     assertEquals(CheckinMode.AD_HOC, result.body?.mode)
     assertNull(result.body?.firstCheckin)
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, null)
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, null)
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
   }
 
@@ -1410,7 +1438,7 @@ class OffenderResourceTest {
     )
 
     assertEquals(HttpStatus.OK, result.statusCode)
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, bookedDate)
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, bookedDate)
     verify(notificationService).sendAdHocCheckinScheduledNotification(offender, contactDetails, bookedDate)
     verify(ndiliusApiClient, times(1)).getContactDetailsStrict(offender.crn)
   }
@@ -1434,7 +1462,7 @@ class OffenderResourceTest {
     )
 
     assertEquals(HttpStatus.OK, result.statusCode)
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, false, contactDetails, newDate)
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), false, contactDetails, newDate)
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
   }
 
@@ -1457,7 +1485,7 @@ class OffenderResourceTest {
     )
 
     verify(notificationService).sendAdHocCheckinScheduledNotification(offender, contactDetails, newDate)
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
   }
 
   @Test
@@ -1490,7 +1518,7 @@ class OffenderResourceTest {
 
     verify(checkinCreationService).createCheckin(offender.uuid, clock.today(), "XYZ0111")
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
   }
 
   @Test
@@ -1513,7 +1541,7 @@ class OffenderResourceTest {
     verify(upcomingCheckinService).scheduleNext(offender.id)
     verify(ndiliusApiClient, never()).getContactDetailsStrict(any())
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
   }
 
   @Test
@@ -1534,7 +1562,7 @@ class OffenderResourceTest {
     )
 
     assertEquals(HttpStatus.OK, result.statusCode)
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, newDate)
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, newDate)
   }
 
   @Test
@@ -1553,7 +1581,7 @@ class OffenderResourceTest {
       OffenderDetailsUpdateRequest(CheckinScheduleUpdateRequest("XYZ0111", clock.today(), null, CheckinMode.AD_HOC)),
     )
 
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today())
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today())
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
   }
 
@@ -1581,7 +1609,7 @@ class OffenderResourceTest {
       OffenderDetailsUpdateRequest(CheckinScheduleUpdateRequest("XYZ0111", clock.today(), null, CheckinMode.AD_HOC)),
     )
 
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today())
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today())
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
   }
 
@@ -1610,7 +1638,7 @@ class OffenderResourceTest {
       OffenderDetailsUpdateRequest(CheckinScheduleUpdateRequest("XYZ0111", clock.today(), null, CheckinMode.AD_HOC)),
     )
 
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today())
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today())
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
   }
 
@@ -1634,7 +1662,7 @@ class OffenderResourceTest {
     assertEquals(HttpStatus.OK, result.statusCode)
     verify(ndiliusApiClient, times(1)).getContactDetailsStrict(offender.crn)
     verify(practitionerReconciliationService).reconcile(offender, contactDetails)
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, true, contactDetails, clock.today().plusDays(14))
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), true, contactDetails, clock.today().plusDays(14))
   }
 
   @Test
@@ -1652,7 +1680,7 @@ class OffenderResourceTest {
 
     assertEquals(HttpStatus.OK, result.statusCode)
     verify(offenderRepository).save(offender)
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
   }
 
   @Test
@@ -1670,7 +1698,7 @@ class OffenderResourceTest {
 
     assertEquals(HttpStatus.OK, result.statusCode)
     verify(offenderRepository).save(offender)
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
   }
 
   @Test
@@ -1843,8 +1871,32 @@ class OffenderResourceTest {
 
     resource.scheduleAdHocCheckin(offender.crn, ScheduleAdHocCheckinRequest("XYZ0111", newDate))
 
-    verify(notificationService).sendCheckinScheduleChangedNotification(offender, false, contactDetails, newDate)
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, offender.dto(), false, contactDetails, newDate)
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
+  }
+
+  @Test
+  fun `scheduleAdHocCheckin - notification uses saved preference when offender is refreshed afterwards`() {
+    val offender = createOffender(UUID.randomUUID(), OffenderStatus.VERIFIED, CheckinMode.AD_HOC).apply {
+      firstCheckin = clock.today().plusDays(3)
+    }
+    val contactDetails = GeneratingStubDataProvider().provideCase(offender.crn)
+    val newDate = clock.today().plusDays(7)
+    val savedSnapshot = offender.dto().copy(firstCheckin = newDate)
+    whenever(offenderRepository.findByCrn(offender.crn)).thenReturn(Optional.of(offender))
+    whenever(offenderRepository.findByIdForUpdate(offender.id)).thenReturn(Optional.of(offender))
+    whenever(offenderRepository.maybeUpdate(any(), any(), any(), any())).thenAnswer {
+      offender.firstCheckin = newDate
+      1
+    }
+    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(contactDetails)
+    doAnswer {
+      offender.contactPreference = ContactPreference.EMAIL
+    }.whenever(upcomingCheckinService).scheduleNext(eq(offender.id), anyOrNull())
+
+    resource.scheduleAdHocCheckin(offender.crn, ScheduleAdHocCheckinRequest("XYZ0111", newDate))
+
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender.id, savedSnapshot, false, contactDetails, newDate)
   }
 
   @Test

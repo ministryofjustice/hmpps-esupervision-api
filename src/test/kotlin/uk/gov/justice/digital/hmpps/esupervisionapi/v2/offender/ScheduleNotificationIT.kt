@@ -108,13 +108,13 @@ class ScheduleNotificationIT : IntegrationTestBase() {
     whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(details)
 
     updateSchedule(offender.uuid, """{"requestedBy":"PRACT001","firstCheckin":"$today","checkinInterval":"TWO_WEEKS","mode":"SCHEDULED"}""")
-    verify(notificationService).sendCheckinScheduleChangedNotification(any(), eq(true), eq(details), eq(today.plusWeeks(2)))
+    verify(notificationService).sendCheckinScheduleChangedNotification(any(), any(), eq(true), eq(details), eq(today.plusWeeks(2)))
     assertTrue(checkinRepository.findAllByOffenderAndStatus(offender, CheckinStatus.CREATED).isEmpty())
 
     updateSchedule(offender.uuid, """{"requestedBy":"PRACT001","firstCheckin":"$today","checkinInterval":null,"mode":"AD_HOC"}""")
-    verify(notificationService).sendCheckinScheduleChangedNotification(any(), eq(true), eq(details), eq(today))
+    verify(notificationService).sendCheckinScheduleChangedNotification(any(), any(), eq(true), eq(details), eq(today))
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), eq(false), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), eq(false), any(), anyOrNull())
   }
 
   @Test
@@ -140,7 +140,7 @@ class ScheduleNotificationIT : IntegrationTestBase() {
 
     val updatedDate = today.plusWeeks(2)
     updateSchedule(offender.uuid, """{"requestedBy":"PRACT001","firstCheckin":"$updatedDate","checkinInterval":null,"mode":"AD_HOC"}""")
-    verify(notificationService).sendCheckinScheduleChangedNotification(any(), eq(false), eq(details), eq(updatedDate))
+    verify(notificationService).sendCheckinScheduleChangedNotification(any(), any(), eq(false), eq(details), eq(updatedDate))
 
     val rescheduledDate = today.plusWeeks(3)
     webTestClient.post()
@@ -150,7 +150,7 @@ class ScheduleNotificationIT : IntegrationTestBase() {
       .bodyValue("""{"requestedBy":"PRACT001","firstCheckin":"$rescheduledDate"}""")
       .exchange()
       .expectStatus().isOk
-    verify(notificationService).sendCheckinScheduleChangedNotification(any(), eq(false), eq(details), eq(rescheduledDate))
+    verify(notificationService).sendCheckinScheduleChangedNotification(any(), any(), eq(false), eq(details), eq(rescheduledDate))
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
   }
 
@@ -206,7 +206,7 @@ class ScheduleNotificationIT : IntegrationTestBase() {
 
     book()
     verify(notificationService).sendAdHocCheckinScheduledNotification(any(), eq(details), eq(newDate))
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
     assertTrue(checkinRepository.findAllByOffenderAndStatus(offender, CheckinStatus.SCHEDULED).any { it.dueDate == newDate })
 
     book()
@@ -251,7 +251,7 @@ class ScheduleNotificationIT : IntegrationTestBase() {
 
     assertTrue(checkinRepository.findAllByOffenderAndStatus(offender, CheckinStatus.CREATED).any { it.dueDate == today })
     verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
-    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
   }
 
   private fun updateSchedule(uuid: UUID, schedule: String) {
