@@ -835,6 +835,7 @@ their preferred contact method.""",
       }
 
       val offenderBefore = offender.toSummaryDto()
+      val cancelledAdHocBooking = request.checkinSchedule != null && hasCancelledAdHocBooking(offender)
       val now = clock.instant()
       var changed = false
       request.checkinSchedule?.let { schedule ->
@@ -881,7 +882,7 @@ their preferred contact method.""",
       } else {
         saved.firstCheckin
       }
-      UpdatedOffenderDetails(offenderBefore, saved, saved.toSummaryDto(), todayIsOccupied, todayUnavailable, notificationDate)
+      UpdatedOffenderDetails(offenderBefore, saved, saved.toSummaryDto(), todayIsOccupied, todayUnavailable, notificationDate, cancelledAdHocBooking)
     }
 
     val result = updateResult ?: return ResponseEntity.noContent().build()
@@ -890,7 +891,10 @@ their preferred contact method.""",
     // An INITIAL offender's setup isn't complete: completing it creates today's check-in.
     val createdToday = if (request.checkinSchedule != null &&
       offenderAfter.status == OffenderStatus.VERIFIED &&
-      newFirstCheckinDateIsToday(result.offenderBefore, offenderAfter, clock.today())
+      (
+        newFirstCheckinDateIsToday(result.offenderBefore, offenderAfter, clock.today()) ||
+          (result.cancelledAdHocBooking && offenderAfter.firstCheckin == clock.today())
+        )
     ) {
       val created = !result.todayIsOccupied &&
         checkinCreationService.createCheckin(
@@ -922,7 +926,7 @@ their preferred contact method.""",
 
         if (dateChanged && !frequencyChanged && offenderAfter.mode == CheckinMode.AD_HOC && offenderAfter.firstCheckin == null) {
           LOGGER.debug("No date-change notification for offender {}: ad hoc check-in date cleared", offenderInfo.crn)
-        } else if (frequencyChanged || (dateChanged && !createdToday)) {
+        } else if (frequencyChanged || ((dateChanged || result.cancelledAdHocBooking) && !createdToday && offenderAfter.firstCheckin != null)) {
           val contactDetails = selectedEventDetails ?: contactDetailsForScheduleNotification(result.offender)
           if (contactDetails != null) {
             if (frequencyChanged || offenderAfter.mode != CheckinMode.AD_HOC) {
@@ -933,6 +937,8 @@ their preferred contact method.""",
             if (!createdToday && offenderAfter.mode == CheckinMode.AD_HOC && adHocDate != null) {
               if (adHocDate == clock.today() && result.todayUnavailable) {
                 LOGGER.warn("Skipping ad hoc scheduling notification for offender {}: today's check-in date is unavailable", offenderInfo.crn)
+              } else if (!frequencyChanged && !result.cancelledAdHocBooking && result.offenderBefore.firstCheckin?.let { !it.isBefore(clock.today()) } == true) {
+                notificationService.sendCheckinScheduleChangedNotification(result.offender, false, contactDetails, adHocDate)
               } else {
                 notificationService.sendAdHocCheckinScheduledNotification(result.offender, contactDetails, adHocDate)
               }
@@ -961,6 +967,14 @@ their preferred contact method.""",
     return contactDetails
   }
 
+  private fun hasCancelledAdHocBooking(offender: Offender): Boolean {
+    val date = offender.firstCheckin
+    return offender.mode == CheckinMode.AD_HOC &&
+      date != null &&
+      !date.isBefore(clock.today()) &&
+      checkinRepository.findAllByOffenderAndDueDate(offender, date).any { it.holdsCancelledDate() }
+  }
+
   @PreAuthorize("hasRole('ROLE_ESUPERVISION__ESUPERVISION_UI')")
   @Operation(
     summary = "Schedule an ad hoc check-in",
@@ -978,7 +992,6 @@ their preferred contact method.""",
     val normalisedCrn = crn.trim().uppercase()
     val offender = offenderRepository.findByCrn(normalisedCrn).orElse(null)
       ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Offender not found for CRN: $normalisedCrn")
-    val offenderDto = offender.toSummaryDto()
     validateAdHocSchedule(offender, request.firstCheckin)
 
     val contactDetails = checkinContactDetailsService.getContactDetailsStrict(offender)
@@ -997,31 +1010,42 @@ their preferred contact method.""",
     }
 
     val offenderId = offender.id
-    transactionTemplate.execute {
-      val updated = offenderRepository.maybeUpdate(offenderId, request.firstCheckin, today, clock.instant()) > 0
-      if (updated) {
-        entityManager.refresh(offender)
-        if (request.firstCheckin == today) {
-          request.questions?.let { questionService.assignCustomQuestions(offender.crn, it) }
-          checkinCreationService.createCheckinForOffender(offender, today, request.requestedBy, contactDetails)
-        } else {
-          request.questions?.let { questionService.assignCustomQuestions(offender.crn, it) }
+    val previousBooking = requireNotNull(
+      transactionTemplate.execute {
+        val lockedOffender = offenderRepository.findByIdForUpdate(offenderId).orElseThrow {
+          ResponseStatusException(HttpStatus.NOT_FOUND, "Offender not found for CRN: $normalisedCrn")
         }
+        entityManager.refresh(lockedOffender)
+        validateAdHocSchedule(lockedOffender, request.firstCheckin)
+        val previousDate = lockedOffender.firstCheckin
+        val cancelled = hasCancelledAdHocBooking(lockedOffender)
+        val updated = offenderRepository.maybeUpdate(offenderId, request.firstCheckin, today, clock.instant()) > 0
+        if (updated) {
+          entityManager.refresh(lockedOffender)
+          if (request.firstCheckin == today) {
+            request.questions?.let { questionService.assignCustomQuestions(lockedOffender.crn, it) }
+            checkinCreationService.createCheckinForOffender(lockedOffender, today, request.requestedBy, contactDetails)
+          } else {
+            request.questions?.let { questionService.assignCustomQuestions(lockedOffender.crn, it) }
+          }
+        } else {
+          throw ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Check-in schedule cannot be updated: possibly too late to assign questions")
+        }
+        PreviousAdHocBooking(lockedOffender, previousDate, cancelled)
+      },
+    ) { "Ad hoc check-in scheduling transaction returned no result" }
+    val updatedOffender = previousBooking.offender
+    upcomingCheckinService.scheduleNext(offenderId, activeEventNumber(updatedOffender, contactDetails, appConfig.esup2305DeliusEventSelection))
+
+    val shouldNotifyScheduledDate = previousBooking.date != request.firstCheckin || previousBooking.cancelled
+    if (shouldNotifyScheduledDate) {
+      if (!previousBooking.cancelled && previousBooking.date?.let { !it.isBefore(today) } == true) {
+        notificationService.sendCheckinScheduleChangedNotification(updatedOffender, false, contactDetails, request.firstCheckin)
       } else {
-        throw ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Check-in schedule cannot be updated: possibly too late to assign questions")
+        notificationService.sendAdHocCheckinScheduledNotification(updatedOffender, contactDetails, request.firstCheckin)
       }
     }
-    upcomingCheckinService.scheduleNext(offenderId, activeEventNumber(offender, contactDetails, appConfig.esup2305DeliusEventSelection))
-
-    val shouldNotifyScheduledDate = offenderDto.firstCheckin != request.firstCheckin
-    if (shouldNotifyScheduledDate) {
-      notificationService.sendAdHocCheckinScheduledNotification(
-        offender,
-        contactDetails,
-        request.firstCheckin,
-      )
-    }
-    return ResponseEntity.ok(offender.toSummaryDto())
+    return ResponseEntity.ok(updatedOffender.toSummaryDto())
   }
 
   private fun validateAdHocSchedule(offender: Offender, firstCheckin: LocalDate) {
@@ -1359,6 +1383,13 @@ private data class UpdatedOffenderDetails(
   val todayIsOccupied: Boolean,
   val todayUnavailable: Boolean,
   val notificationDate: LocalDate?,
+  val cancelledAdHocBooking: Boolean,
+)
+
+private data class PreviousAdHocBooking(
+  val offender: Offender,
+  val date: LocalDate?,
+  val cancelled: Boolean,
 )
 
 private fun newFirstCheckinDateIsToday(

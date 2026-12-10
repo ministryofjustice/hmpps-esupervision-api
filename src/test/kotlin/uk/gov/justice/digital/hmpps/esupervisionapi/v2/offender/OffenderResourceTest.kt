@@ -1416,7 +1416,7 @@ class OffenderResourceTest {
   }
 
   @Test
-  fun `updateDetails - sends the ad hoc scheduling notification for a date change`() {
+  fun `updateDetails - sends the date change notification for a booked ad hoc check-in`() {
     val offender = createOffender(UUID.randomUUID(), OffenderStatus.VERIFIED, CheckinMode.AD_HOC).apply {
       firstCheckin = clock.today().plusDays(7)
       checkinInterval = null
@@ -1434,7 +1434,62 @@ class OffenderResourceTest {
     )
 
     assertEquals(HttpStatus.OK, result.statusCode)
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender, false, contactDetails, newDate)
+    verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
+  }
+
+  @Test
+  fun `updateDetails - sends a booking notification for a new ad hoc date`() {
+    val offender = createOffender(UUID.randomUUID(), OffenderStatus.VERIFIED, CheckinMode.AD_HOC).apply {
+      firstCheckin = null
+      checkinInterval = null
+    }
+    val contactDetails = makeContactDetails(offender.crn)
+    val newDate = clock.today().plusDays(14)
+    stubUpdateInfo(offender)
+    whenever(offenderRepository.findByIdForUpdate(offender.id)).thenReturn(Optional.of(offender))
+    whenever(offenderRepository.save(offender)).thenReturn(offender)
+    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(contactDetails)
+
+    resource.updateDetails(
+      offender.uuid,
+      OffenderDetailsUpdateRequest(CheckinScheduleUpdateRequest("XYZ0111", newDate, null, CheckinMode.AD_HOC)),
+    )
+
     verify(notificationService).sendAdHocCheckinScheduledNotification(offender, contactDetails, newDate)
+    verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
+  }
+
+  @Test
+  fun `updateDetails - rebooking a cancelled ad hoc check-in for today creates the check-in`() {
+    val offender = createOffender(UUID.randomUUID(), OffenderStatus.VERIFIED, CheckinMode.AD_HOC).apply {
+      firstCheckin = clock.today()
+      checkinInterval = null
+      scheduleUpdatedAt = clock.instant().minusSeconds(60)
+    }
+    val cancelled = OffenderCheckin(
+      uuid = UUID.randomUUID(),
+      offender = offender,
+      status = CheckinStatus.CANCELLED,
+      dueDate = clock.today(),
+      createdAt = clock.instant().minusSeconds(120),
+      createdBy = "SYSTEM",
+      cancelledAt = clock.instant().minusSeconds(30),
+      cancelledBy = "PRACT001",
+    )
+    stubUpdateInfo(offender)
+    whenever(offenderRepository.findByIdForUpdate(offender.id)).thenReturn(Optional.of(offender))
+    whenever(offenderRepository.save(offender)).thenReturn(offender)
+    whenever(checkinRepository.findAllByOffenderAndDueDate(offender, clock.today())).thenReturn(listOf(cancelled))
+    whenever(checkinCreationService.createCheckin(offender.uuid, clock.today(), "XYZ0111")).thenReturn(mock())
+
+    resource.updateDetails(
+      offender.uuid,
+      OffenderDetailsUpdateRequest(CheckinScheduleUpdateRequest("XYZ0111", clock.today(), null, CheckinMode.AD_HOC)),
+    )
+
+    verify(checkinCreationService).createCheckin(offender.uuid, clock.today(), "XYZ0111")
+    verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
     verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), anyOrNull())
   }
 
@@ -1728,6 +1783,7 @@ class OffenderResourceTest {
     val contactDetails = GeneratingStubDataProvider().provideCase(offender.crn)
     whenever(offenderRepository.findByUuid(uuid)).thenReturn(Optional.of(offender))
     whenever(offenderRepository.findByCrn(offender.crn)).thenReturn(Optional.of(offender))
+    whenever(offenderRepository.findByIdForUpdate(offender.id)).thenReturn(Optional.of(offender))
     whenever(offenderRepository.save(offender)).thenReturn(offender)
     whenever(offenderRepository.maybeUpdate(any(), any(), any(), any())).thenReturn(1)
     whenever(checkinRepository.findAllByOffenderAndDueDate(offender, clock.today()))
@@ -1758,6 +1814,7 @@ class OffenderResourceTest {
     val questions = mock<AssignCustomQuestionsRequest>()
     whenever(offenderRepository.findByUuid(uuid)).thenReturn(Optional.of(offender))
     whenever(offenderRepository.findByCrn(offender.crn)).thenReturn(Optional.of(offender))
+    whenever(offenderRepository.findByIdForUpdate(offender.id)).thenReturn(Optional.of(offender))
     whenever(offenderRepository.save(offender)).thenReturn(offender)
     whenever(offenderRepository.maybeUpdate(any(), any(), any(), any())).thenReturn(1)
     whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(contactDetails)
@@ -1770,6 +1827,24 @@ class OffenderResourceTest {
     assertEquals(HttpStatus.OK, response.statusCode)
     verify(questionService).assignCustomQuestions(offender.crn, questions)
     verify(notificationService).sendAdHocCheckinScheduledNotification(offender, contactDetails, scheduledDate)
+  }
+
+  @Test
+  fun `scheduleAdHocCheckin - sends date change notification for a booked check-in`() {
+    val offender = createOffender(UUID.randomUUID(), OffenderStatus.VERIFIED, CheckinMode.AD_HOC).apply {
+      firstCheckin = clock.today().plusDays(3)
+    }
+    val contactDetails = GeneratingStubDataProvider().provideCase(offender.crn)
+    val newDate = clock.today().plusDays(7)
+    whenever(offenderRepository.findByCrn(offender.crn)).thenReturn(Optional.of(offender))
+    whenever(offenderRepository.findByIdForUpdate(offender.id)).thenReturn(Optional.of(offender))
+    whenever(offenderRepository.maybeUpdate(any(), any(), any(), any())).thenReturn(1)
+    whenever(ndiliusApiClient.getContactDetailsStrict(offender.crn)).thenReturn(contactDetails)
+
+    resource.scheduleAdHocCheckin(offender.crn, ScheduleAdHocCheckinRequest("XYZ0111", newDate))
+
+    verify(notificationService).sendCheckinScheduleChangedNotification(offender, false, contactDetails, newDate)
+    verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
   }
 
   @Test
