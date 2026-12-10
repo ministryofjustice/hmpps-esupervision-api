@@ -941,7 +941,7 @@ their preferred contact method.""",
               } else if (!frequencyChanged && !result.cancelledAdHocBooking && result.offenderBefore.firstCheckin?.let { !it.isBefore(clock.today()) } == true) {
                 notificationService.sendCheckinScheduleChangedNotification(offenderInfo.id, result.notificationOffender, false, contactDetails, adHocDate)
               } else {
-                notificationService.sendAdHocCheckinScheduledNotification(result.offender, contactDetails, adHocDate)
+                notificationService.sendAdHocCheckinScheduledNotification(offenderInfo.id, result.notificationOffender, contactDetails, adHocDate)
               }
             }
           }
@@ -1043,7 +1043,7 @@ their preferred contact method.""",
       if (!previousBooking.cancelled && previousBooking.date?.let { !it.isBefore(today) } == true) {
         notificationService.sendCheckinScheduleChangedNotification(offenderId, previousBooking.notificationOffender, false, contactDetails, request.firstCheckin)
       } else {
-        notificationService.sendAdHocCheckinScheduledNotification(updatedOffender, contactDetails, request.firstCheckin)
+        notificationService.sendAdHocCheckinScheduledNotification(offenderId, previousBooking.notificationOffender, contactDetails, request.firstCheckin)
       }
     }
     return ResponseEntity.ok(updatedOffender.toSummaryDto())

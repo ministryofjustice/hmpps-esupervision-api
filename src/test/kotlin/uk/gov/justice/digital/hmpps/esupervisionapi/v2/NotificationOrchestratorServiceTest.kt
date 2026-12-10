@@ -588,7 +588,7 @@ class NotificationOrchestratorServiceTest {
     whenever(notificationPersistence.saveNotifications(any())).thenReturn(listOf(notification))
     whenever(notifyGateway.send(any(), any(), any(), any(), any())).thenReturn(notifyId)
 
-    service.sendAdHocCheckinScheduledNotification(offender, contactDetails, scheduledDate)
+    service.sendAdHocCheckinScheduledNotification(offender.id, offender.dto(), contactDetails, scheduledDate)
 
     verify(notificationPersistence).buildOffenderNotifications(
       offenderId = offender.id,

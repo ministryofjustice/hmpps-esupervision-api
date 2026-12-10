@@ -367,14 +367,14 @@ class NotificationOrchestratorService(
     }
   }
 
-  fun sendAdHocCheckinScheduledNotification(offender: Offender, contactDetails: ContactDetails, scheduledDate: LocalDate) {
+  fun sendAdHocCheckinScheduledNotification(offenderId: Long, offender: OffenderDto, contactDetails: ContactDetails, scheduledDate: LocalDate) {
     try {
       val personalisation = mapOf(
         "name" to "${contactDetails.name.forename} ${contactDetails.name.surname}",
         "date" to scheduledDate.format(DATE_FORMATTER),
       )
       val notifications = notificationPersistence.buildOffenderNotifications(
-        offenderId = offender.id,
+        offenderId = offenderId,
         crn = offender.crn,
         contactPreference = offender.contactPreference,
         contactDetails = contactDetails,

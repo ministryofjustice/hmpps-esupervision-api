@@ -113,7 +113,7 @@ class ScheduleNotificationIT : IntegrationTestBase() {
 
     updateSchedule(offender.uuid, """{"requestedBy":"PRACT001","firstCheckin":"$today","checkinInterval":null,"mode":"AD_HOC"}""")
     verify(notificationService).sendCheckinScheduleChangedNotification(any(), any(), eq(true), eq(details), eq(today))
-    verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
+    verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any(), any())
     verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), eq(false), any(), anyOrNull())
   }
 
@@ -151,7 +151,7 @@ class ScheduleNotificationIT : IntegrationTestBase() {
       .exchange()
       .expectStatus().isOk
     verify(notificationService).sendCheckinScheduleChangedNotification(any(), any(), eq(false), eq(details), eq(rescheduledDate))
-    verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
+    verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any(), any())
   }
 
   @ParameterizedTest
@@ -205,12 +205,12 @@ class ScheduleNotificationIT : IntegrationTestBase() {
     }
 
     book()
-    verify(notificationService).sendAdHocCheckinScheduledNotification(any(), eq(details), eq(newDate))
+    verify(notificationService).sendAdHocCheckinScheduledNotification(any(), any(), eq(details), eq(newDate))
     verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
     assertTrue(checkinRepository.findAllByOffenderAndStatus(offender, CheckinStatus.SCHEDULED).any { it.dueDate == newDate })
 
     book()
-    verify(notificationService, times(1)).sendAdHocCheckinScheduledNotification(any(), eq(details), eq(newDate))
+    verify(notificationService, times(1)).sendAdHocCheckinScheduledNotification(any(), any(), eq(details), eq(newDate))
   }
 
   @Test
@@ -250,7 +250,7 @@ class ScheduleNotificationIT : IntegrationTestBase() {
     updateSchedule(offender.uuid, """{"requestedBy":"PRACT001","firstCheckin":"$today","checkinInterval":null,"mode":"AD_HOC"}""")
 
     assertTrue(checkinRepository.findAllByOffenderAndStatus(offender, CheckinStatus.CREATED).any { it.dueDate == today })
-    verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any())
+    verify(notificationService, never()).sendAdHocCheckinScheduledNotification(any(), any(), any(), any())
     verify(notificationService, never()).sendCheckinScheduleChangedNotification(any(), any(), any(), any(), anyOrNull())
   }
 
