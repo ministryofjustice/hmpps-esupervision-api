@@ -3,10 +3,14 @@ package uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.StatsSummaryProviderMonthRepository
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.StatsSummaryRepository
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.TotalFeedbackMonthlyRepository
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.TotalFeedbackSummary
+import java.time.Instant
 import java.time.LocalDate
 
 class StatsServiceTest {
@@ -39,5 +43,58 @@ class StatsServiceTest {
         )
       }
     assertEquals("fromMonth must be < toMonth", exception.message)
+  }
+
+  // More people stopped than signed up within the period, which used to push active users below zero.
+  private fun summaryRow(providerCode: String) = StatsProviderDto(
+    providerCode = providerCode,
+    providerDescription = "",
+    totalSignedUp = 1000,
+    totalActiveUsers = 400,
+    totalInactiveUsers = 600,
+    signedUp = 10,
+    activeUsers = -490,
+    inactiveUsers = 500,
+    completedCheckins = 7,
+    notCompletedOnTime = 3,
+    avgHoursToComplete = 0.0,
+    avgCompletedCheckinsPerPerson = 0.0,
+    pctTotalActiveUsers = 0.4,
+    pctTotalInactiveUsers = 0.6,
+    pctActiveUsers = -49.0,
+    pctInactiveUsers = 50.0,
+    pctCompletedCheckins = 0.7,
+    pctExpiredCheckins = 0.3,
+    pctSignedUpOfTotal = 1.0,
+    updatedAt = Instant.EPOCH,
+  )
+
+  @Test
+  fun `people figures are totals to the end of the range, while check ins stay per period`() {
+    val from = LocalDate.parse("2026-11-01")
+    val to = LocalDate.parse("2026-12-01")
+    whenever(statsSummaryRepository.getSummary(from, to, "ALL")).thenReturn(listOf(summaryRow("ALL")))
+    whenever(statsSummaryRepository.getSummary(from, to, "PROVIDER")).thenReturn(listOf(summaryRow("N07")))
+    whenever(statsSummaryRepository.getFeedbackSummary(from, to)).thenReturn(
+      TotalFeedbackSummary(0, emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap()),
+    )
+    whenever(statsSummaryRepository.getSubmitTimeDistribution(any(), any())).thenReturn(emptyList())
+
+    val result = service.getStatsForMonths(from, to)
+
+    listOf(result.total.signedUp to result.providers.single().signedUp).forEach {
+      assertEquals(1000L, it.first)
+      assertEquals(1000L, it.second)
+    }
+    assertEquals(400L, result.total.activeUsers)
+    assertEquals(600L, result.total.inactiveUsers)
+    assertEquals(0.4, result.total.pctActiveUsers)
+    assertEquals(0.6, result.total.pctInactiveUsers)
+    assertEquals(400L, result.providers.single().activeUsers)
+    assertEquals(600L, result.providers.single().inactiveUsers)
+    assertEquals(0.4, result.providers.single().pctActiveUsers)
+    assertEquals(0.6, result.providers.single().pctInactiveUsers)
+    assertEquals(7L, result.total.completedCheckins)
+    assertEquals(3L, result.total.notCompletedOnTime)
   }
 }

@@ -96,6 +96,10 @@ class StatsService(
    * - total_feedback_monthly (feedback)
    * - event_audit_log_v2 (submit-time distribution: median/p90/delayed submissions)
    *
+   * `signedUp`, `activeUsers`, `inactiveUsers` and their percentages are cumulative: everyone from the start of
+   * the service to the end of the selected range, so active users can't go negative when more people stop than
+   * sign up within the range. All other figures (check-ins, feedback) count only the selected months.
+   *
    * Most figures come from the summary/feedback views, which are updated periodically. The submit-time distribution
    * figures are read live from the raw `event_audit_log_v2` because percentiles are non-additive and cannot be
    * reconstructed from the per-month sums those views store.
@@ -125,17 +129,17 @@ class StatsService(
         totalSignedUp = it.totalSignedUp,
         totalActiveUsers = it.totalActiveUsers,
         totalInactiveUsers = it.totalInactiveUsers,
-        signedUp = it.signedUp,
-        activeUsers = it.activeUsers,
-        inactiveUsers = it.inactiveUsers,
+        signedUp = it.totalSignedUp,
+        activeUsers = it.totalActiveUsers,
+        inactiveUsers = it.totalInactiveUsers,
         completedCheckins = it.completedCheckins,
         notCompletedOnTime = it.notCompletedOnTime,
         avgHoursToComplete = it.avgHoursToComplete,
         avgCompletedCheckinsPerPerson = it.avgCompletedCheckinsPerPerson,
         pctTotalActiveUsers = it.pctTotalActiveUsers,
         pctTotalInactiveUsers = it.pctTotalInactiveUsers,
-        pctActiveUsers = it.pctActiveUsers,
-        pctInactiveUsers = it.pctInactiveUsers,
+        pctActiveUsers = it.pctTotalActiveUsers,
+        pctInactiveUsers = it.pctTotalInactiveUsers,
         pctCompletedCheckins = it.pctCompletedCheckins,
         pctExpiredCheckins = it.pctExpiredCheckins,
         feedbackTotal = feedback.feedbackTotal,
@@ -160,6 +164,11 @@ class StatsService(
     val providersWithDistribution = providerRows.map { row ->
       val distribution = distributionByProvider[row.providerCode]
       row.copy(
+        signedUp = row.totalSignedUp,
+        activeUsers = row.totalActiveUsers,
+        inactiveUsers = row.totalInactiveUsers,
+        pctActiveUsers = row.pctTotalActiveUsers,
+        pctInactiveUsers = row.pctTotalInactiveUsers,
         medianHoursToComplete = distribution?.medianHoursToComplete ?: 0.0,
         p90HoursToComplete = distribution?.p90HoursToComplete ?: 0.0,
         delayedSubmissions = distribution?.delayedSubmissions ?: 0,
