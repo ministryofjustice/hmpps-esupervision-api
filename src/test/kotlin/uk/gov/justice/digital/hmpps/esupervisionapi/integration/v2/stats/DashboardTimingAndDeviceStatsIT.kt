@@ -73,6 +73,19 @@ class DashboardTimingAndDeviceStatsIT : IntegrationTestBase() {
   }
 
   @Test
+  fun `check ins submitted outside days 1 to 3 are ignored so the percentages add up`() {
+    val wideTo = to.plusDays(2)
+    submitted("N03", due = "2026-11-10", at = "2026-11-10T12:00:00Z", device = null)
+    submitted("N03", due = "2026-11-10", at = "2026-11-11T12:00:00Z", device = null)
+    submitted("N03", due = "2026-11-10", at = "2026-11-08T12:00:00Z", device = null)
+
+    val days = statsSummaryRepository.getCompletionDays(from, wideTo).getValue("N03")
+
+    assertEquals(CompletionDays(day1 = 1, day2 = 1, day3 = 0, totalCompleted = 2), days)
+    assertEquals(1.0, days.pct(days.day1) + days.pct(days.day2) + days.pct(days.day3), 0.001)
+  }
+
+  @Test
   fun `a provider code named ALL does not replace the total`() {
     val wideTo = to.plusDays(1)
     submitted("N03", due = "2026-11-10", at = "2026-11-10T12:00:00Z", device = "Smartphone")

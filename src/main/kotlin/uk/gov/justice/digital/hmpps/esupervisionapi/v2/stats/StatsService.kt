@@ -95,7 +95,7 @@ data class PractitionerTaskTimes(
   val avgHoursToReview: Double? = null,
 )
 
-/** Completed check-ins by the day they were submitted. Day 1 is the due date. */
+/** Completed check-ins by the day they were submitted. Day 1 is the due date (window opens); totalCompleted counts days 1-3 only. */
 data class CompletionDays(
   val day1: Long = 0,
   val day2: Long = 0,

@@ -1106,8 +1106,9 @@ class StatsSummaryRepository(
   }
 
   /**
-   * Completed check-ins by the day they were submitted: day 1 is the due date, then the following two days
-   * (the submission window is 72h). Keyed by provider code (or "ALL").
+   * Completed check-ins by the day they were submitted: day 1 is the due date (when the check-in window opens),
+   * then the following two days (the submission window is 72h). Submissions outside days 1-3 should not happen and
+   * are ignored, so the three days always make up the whole. Keyed by provider code (or "ALL").
    *
    * Cached (on fromMonth/toMonth) - TTL 6h
    */
@@ -1121,7 +1122,7 @@ class StatsSummaryRepository(
         COUNT(*) FILTER (WHERE day = 1) AS day1,
         COUNT(*) FILTER (WHERE day = 2) AS day2,
         COUNT(*) FILTER (WHERE day = 3) AS day3,
-        COUNT(*) AS total_completed
+        COUNT(*) FILTER (WHERE day BETWEEN 1 AND 3) AS total_completed
       FROM (
         SELECT provider_code, ((occurred_at AT TIME ZONE 'Europe/London')::date - checkin_due_date + 1) AS day
         FROM event_audit_log_v2
