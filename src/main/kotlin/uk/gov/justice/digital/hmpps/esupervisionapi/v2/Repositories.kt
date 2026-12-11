@@ -25,10 +25,14 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.ExternalUserId
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.ManualIdVerificationResult
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.OffenderStatus
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.question.replacePlaceholder
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.AdditionalQuestionStats
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.CheckinActivityStats
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.CompletionDays
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.DeviceUse
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.LinkStats
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.PractitionerTaskTimes
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.RiskManagementStats
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.SchedulingStats
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.StatsProviderDto
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.SubmitTimeDistributionDto
 import java.lang.reflect.ParameterizedType
@@ -1187,6 +1191,235 @@ class StatsSummaryRepository(
           tablet = rs.getLong("tablet"),
           desktopOrLaptop = rs.getLong("desktop_or_laptop"),
           dataMissing = rs.getLong("data_missing"),
+        )
+      },
+      fromMonth,
+      toMonth,
+    ).toMap()
+  }
+
+  /**
+   * Risk management figures over the check-ins submitted in the period, keyed by provider code (null for the total).
+   *
+   * - "items that need attention" follow the flagging used for the practitioner notification: the survey flags
+   *   (see [CheckinDto.flaggedResponses], for survey versions with flagging) plus one if the automated ID check
+   *   did not match
+   * - ID / liveness check failed: the system recorded a result other than a match / live
+   * - photo review mismatch: the practitioner's manual ID check disagrees with the automated one, where a manual
+   *   match with concern counts as a match and a missing or non-matching automated result as no match
+   * - concerning image / unexpected person: manual ID check of match with concern / no match
+   *
+   * Cached (on fromMonth/toMonth) - TTL 6h
+   */
+  @Cacheable("stats.risk-management")
+  fun getRiskManagement(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, RiskManagementStats> {
+    require(fromMonth.isBefore(toMonth))
+    val versions = flaggableSurveyVersions.toList()
+    val versionPlaceholders = versions.joinToString(", ") { "?" }
+    val sql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
+        COUNT(*) AS submitted,
+        COUNT(*) FILTER (WHERE risk_feedback IS TRUE) AS help_yes,
+        COUNT(*) FILTER (WHERE risk_feedback IS FALSE) AS help_no,
+        COUNT(*) FILTER (WHERE risk_feedback IS NULL AND reviewed_at IS NOT NULL) AS help_not_answered,
+        COUNT(*) FILTER (WHERE risk_feedback IS NULL AND reviewed_at IS NULL) AS help_data_missing,
+        COUNT(*) FILTER (WHERE flags > 0) AS needing_attention,
+        COALESCE(SUM(flags), 0) AS items,
+        COUNT(*) FILTER (WHERE auto_id_check IS NOT NULL AND auto_id_check <> 'MATCH') AS id_failed,
+        COUNT(*) FILTER (WHERE liveness_result IS NOT NULL AND liveness_result <> 'LIVE') AS liveness_failed,
+        COUNT(*) FILTER (WHERE manual_id_check IS NOT NULL AND (auto_id_check IS NOT DISTINCT FROM 'MATCH') <> (manual_id_check <> 'NO_MATCH')) AS mismatch,
+        COUNT(*) FILTER (WHERE manual_id_check = 'MATCH_WITH_CONCERN') AS concerning,
+        COUNT(*) FILTER (WHERE manual_id_check = 'NO_MATCH') AS unexpected
+      FROM (
+        SELECT e.provider_code, c.risk_feedback, c.reviewed_at, c.auto_id_check, c.liveness_result, c.manual_id_check,
+          (CASE WHEN c.auto_id_check IS DISTINCT FROM 'MATCH' THEN 1 ELSE 0 END)
+          + (CASE WHEN c.survey_response ->> 'version' IN ($versionPlaceholders) THEN
+              (CASE WHEN c.survey_response ->> 'mentalHealth' IN ('NOT_GREAT', 'STRUGGLING') THEN 1 ELSE 0 END)
+              + (CASE WHEN COALESCE(jsonb_typeof(c.survey_response -> 'assistance'), 'null') <> 'null'
+                       AND c.survey_response -> 'assistance' <> '["NO_HELP"]'::jsonb THEN 1 ELSE 0 END)
+              + (CASE WHEN c.survey_response ->> 'callback' = 'YES' THEN 1 ELSE 0 END)
+            ELSE 0 END) AS flags
+        FROM event_audit_log_v2 e
+        JOIN offender_checkin_v2 c ON c.uuid = e.checkin_uuid
+        WHERE e.event_type = 'CHECKIN_SUBMITTED'
+          AND e.occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.provider_code <> 'XXX'
+          AND e.provider_code IS NOT NULL
+      ) submissions
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    return jdbcTemplate.query(
+      sql,
+      { rs, _ ->
+        rs.statsKey() to RiskManagementStats(
+          submitted = rs.getLong("submitted"),
+          helpYes = rs.getLong("help_yes"),
+          helpNo = rs.getLong("help_no"),
+          helpNotAnswered = rs.getLong("help_not_answered"),
+          helpDataMissing = rs.getLong("help_data_missing"),
+          checkinsNeedingAttention = rs.getLong("needing_attention"),
+          itemsNeedingAttention = rs.getLong("items"),
+          idCheckFailed = rs.getLong("id_failed"),
+          livenessCheckFailed = rs.getLong("liveness_failed"),
+          photoReviewMismatch = rs.getLong("mismatch"),
+          concerningImage = rs.getLong("concerning"),
+          unexpectedPerson = rs.getLong("unexpected"),
+        )
+      },
+      *versions.toTypedArray(),
+      fromMonth,
+      toMonth,
+    ).toMap()
+  }
+
+  /**
+   * People currently on recurring check-ins by interval, keyed by provider code (null for the total).
+   * A snapshot of the verified population, as the offender table stores only the latest schedule, so it takes
+   * no month range. Provider is the one on the person's latest audit event.
+   */
+  fun getScheduling(): Map<String?, SchedulingStats> {
+    val sql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
+        COUNT(*) FILTER (WHERE checkin_interval = INTERVAL '7 days') AS weekly,
+        COUNT(*) FILTER (WHERE checkin_interval = INTERVAL '14 days') AS two_weeks,
+        COUNT(*) FILTER (WHERE checkin_interval = INTERVAL '28 days') AS four_weeks,
+        COUNT(*) FILTER (WHERE checkin_interval = INTERVAL '56 days') AS eight_weeks
+      FROM (
+        SELECT latest.provider_code, o.checkin_interval
+        FROM offender_v2 o
+        JOIN LATERAL (
+          SELECT e.provider_code
+          FROM event_audit_log_v2 e
+          WHERE e.crn = o.crn AND e.provider_code IS NOT NULL
+          ORDER BY e.occurred_at DESC, e.id DESC
+          LIMIT 1
+        ) latest ON TRUE
+        WHERE o.status = 'VERIFIED' AND o.checkin_mode = 'SCHEDULED' AND latest.provider_code <> 'XXX'
+      ) people
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    return jdbcTemplate.query(
+      sql,
+      { rs, _ ->
+        rs.statsKey() to SchedulingStats(
+          weekly = rs.getLong("weekly"),
+          everyTwoWeeks = rs.getLong("two_weeks"),
+          everyFourWeeks = rs.getLong("four_weeks"),
+          everyEightWeeks = rs.getLong("eight_weeks"),
+        )
+      },
+    ).toMap()
+  }
+
+  /**
+   * Check-ins created in the period that have a link status, by status, keyed by provider code (null for the total).
+   * Provider is the one on the person's latest audit event.
+   *
+   * Cached (on fromMonth/toMonth) - TTL 6h
+   */
+  @Cacheable("stats.link-status")
+  fun getLinkStatus(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, LinkStats> {
+    require(fromMonth.isBefore(toMonth))
+    val sql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
+        COUNT(*) AS total,
+        COUNT(*) FILTER (WHERE link_status = 'SENT') AS delivered,
+        COUNT(*) FILTER (WHERE link_status = 'FAILED') AS failed,
+        COUNT(*) FILTER (WHERE link_status = 'SENDING') AS sending
+      FROM (
+        SELECT latest.provider_code, CAST(c.link_status AS TEXT) AS link_status
+        FROM offender_checkin_v2 c
+        JOIN offender_v2 o ON o.id = c.offender_id
+        JOIN LATERAL (
+          SELECT e.provider_code
+          FROM event_audit_log_v2 e
+          WHERE e.crn = o.crn AND e.provider_code IS NOT NULL
+          ORDER BY e.occurred_at DESC, e.id DESC
+          LIMIT 1
+        ) latest ON TRUE
+        WHERE c.link_status IS NOT NULL
+          AND c.created_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND c.created_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND latest.provider_code <> 'XXX'
+      ) checkins
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    return jdbcTemplate.query(
+      sql,
+      { rs, _ ->
+        rs.statsKey() to LinkStats(
+          total = rs.getLong("total"),
+          delivered = rs.getLong("delivered"),
+          failed = rs.getLong("failed"),
+          sending = rs.getLong("sending"),
+        )
+      },
+      fromMonth,
+      toMonth,
+    ).toMap()
+  }
+
+  /**
+   * Check-ins submitted in the period by the customisable questions assigned to them, keyed by provider code
+   * (null for the total). The fixed default questions are not additional. A question written by the practitioner
+   * (author is not SYSTEM) is "write your own", a SYSTEM template is "fill in the blank".
+   *
+   * Cached (on fromMonth/toMonth) - TTL 6h
+   */
+  @Cacheable("stats.additional-questions")
+  fun getAdditionalQuestions(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, AdditionalQuestionStats> {
+    require(fromMonth.isBefore(toMonth))
+    val sql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
+        COUNT(*) AS total,
+        COUNT(*) FILTER (WHERE own + blank = 0) AS without_questions,
+        COUNT(*) FILTER (WHERE own + blank = 1) AS one_question,
+        COUNT(*) FILTER (WHERE own + blank = 2) AS two_questions,
+        COUNT(*) FILTER (WHERE own + blank = 3) AS three_questions,
+        COUNT(*) FILTER (WHERE own > 0 AND blank = 0) AS only_own,
+        COUNT(*) FILTER (WHERE own > 0 AND blank > 0) AS own_and_blank,
+        COUNT(*) FILTER (WHERE own = 0 AND blank > 0) AS only_blank
+      FROM (
+        SELECT e.provider_code, q.own, q.blank
+        FROM event_audit_log_v2 e
+        JOIN offender_checkin_v2 c ON c.uuid = e.checkin_uuid
+        CROSS JOIN LATERAL (
+          SELECT COUNT(*) FILTER (WHERE qu.author <> 'SYSTEM') AS own,
+                 COUNT(*) FILTER (WHERE qu.author = 'SYSTEM') AS blank
+          FROM question_list_assignment a
+          JOIN question_list_item i ON i.question_list_id = a.question_list_id
+          JOIN question qu ON qu.id = i.question_id
+          WHERE a.checkin_id = c.id AND qu.policy = 'CUSTOMISABLE'
+        ) q
+        WHERE e.event_type = 'CHECKIN_SUBMITTED'
+          AND e.occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.provider_code <> 'XXX'
+          AND e.provider_code IS NOT NULL
+      ) submissions
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    return jdbcTemplate.query(
+      sql,
+      { rs, _ ->
+        rs.statsKey() to AdditionalQuestionStats(
+          total = rs.getLong("total"),
+          withoutQuestions = rs.getLong("without_questions"),
+          withOneQuestion = rs.getLong("one_question"),
+          withTwoQuestions = rs.getLong("two_questions"),
+          withThreeQuestions = rs.getLong("three_questions"),
+          onlyWriteYourOwn = rs.getLong("only_own"),
+          writeYourOwnAndFillInTheBlank = rs.getLong("own_and_blank"),
+          onlyFillInTheBlank = rs.getLong("only_blank"),
         )
       },
       fromMonth,

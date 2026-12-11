@@ -46,6 +46,10 @@ data class StatsTotalsDto(
   val completionDays: CompletionDays = CompletionDays(),
   val deviceUse: DeviceUse = DeviceUse(),
   val checkinActivity: CheckinActivityStats = CheckinActivityStats(),
+  val riskManagement: RiskManagementStats = RiskManagementStats(),
+  val scheduling: SchedulingStats = SchedulingStats(),
+  val links: LinkStats = LinkStats(),
+  val additionalQuestions: AdditionalQuestionStats = AdditionalQuestionStats(),
 )
 
 data class StatsProviderDto(
@@ -76,6 +80,10 @@ data class StatsProviderDto(
   val completionDays: CompletionDays = CompletionDays(),
   val deviceUse: DeviceUse = DeviceUse(),
   val checkinActivity: CheckinActivityStats = CheckinActivityStats(),
+  val riskManagement: RiskManagementStats = RiskManagementStats(),
+  val scheduling: SchedulingStats = SchedulingStats(),
+  val links: LinkStats = LinkStats(),
+  val additionalQuestions: AdditionalQuestionStats = AdditionalQuestionStats(),
 )
 
 /**
@@ -137,9 +145,64 @@ data class CheckinActivityStats(
   fun pctPeopleRestartedByPractitioner(signedUp: Long) = proportion(peopleRestartedByPractitioner, signedUp)
   fun pctPeopleOnRecurringCheckins() = proportion(peopleOnRecurringCheckins, peopleOnRecurringCheckins + peopleOnAdHocCheckins)
   fun pctPeopleOnAdHocCheckins() = proportion(peopleOnAdHocCheckins, peopleOnRecurringCheckins + peopleOnAdHocCheckins)
-
-  private fun proportion(count: Long, total: Long) = if (total > 0) count.toDouble() / total else 0.0
 }
+
+/** Counts over the check-ins submitted in the period. Percentages are of [submitted]. */
+data class RiskManagementStats(
+  val submitted: Long = 0,
+  val helpYes: Long = 0,
+  val helpNo: Long = 0,
+  /** Reviewed without answering whether the check-in helped with risk management. */
+  val helpNotAnswered: Long = 0,
+  /** Not reviewed, so there is no answer to record. */
+  val helpDataMissing: Long = 0,
+  val checkinsNeedingAttention: Long = 0,
+  val itemsNeedingAttention: Long = 0,
+  val idCheckFailed: Long = 0,
+  val livenessCheckFailed: Long = 0,
+  val photoReviewMismatch: Long = 0,
+  val concerningImage: Long = 0,
+  val unexpectedPerson: Long = 0,
+) {
+  fun pct(count: Long) = proportion(count, submitted)
+  fun avgItemsNeedingAttention() = if (submitted > 0) itemsNeedingAttention.toDouble() / submitted else 0.0
+}
+
+/** People currently on recurring check-ins, by how often they check in. */
+data class SchedulingStats(
+  val weekly: Long = 0,
+  val everyTwoWeeks: Long = 0,
+  val everyFourWeeks: Long = 0,
+  val everyEightWeeks: Long = 0,
+)
+
+/** Check-ins created in the period that have a link status. Percentages are of [total]. */
+data class LinkStats(
+  val total: Long = 0,
+  val delivered: Long = 0,
+  val failed: Long = 0,
+  val sending: Long = 0,
+) {
+  fun pct(count: Long) = proportion(count, total)
+}
+
+/** Check-ins submitted in the period, by the customisable questions asked. Percentages are of [total]. */
+data class AdditionalQuestionStats(
+  val total: Long = 0,
+  val withoutQuestions: Long = 0,
+  val withOneQuestion: Long = 0,
+  val withTwoQuestions: Long = 0,
+  val withThreeQuestions: Long = 0,
+  val onlyWriteYourOwn: Long = 0,
+  val writeYourOwnAndFillInTheBlank: Long = 0,
+  val onlyFillInTheBlank: Long = 0,
+) {
+  val withQuestions get() = total - withoutQuestions
+
+  fun pct(count: Long) = proportion(count, total)
+}
+
+internal fun proportion(count: Long, total: Long) = if (total > 0) count.toDouble() / total else 0.0
 
 data class StatsDashboardDto(
   val total: StatsTotalsDto,
@@ -190,6 +253,10 @@ class StatsService(
     val taskTimesByProvider = statsSummaryRepository.getPractitionerTaskTimes(fromMonth, toMonth)
     val completionDaysByProvider = statsSummaryRepository.getCompletionDays(fromMonth, toMonth)
     val deviceUseByProvider = statsSummaryRepository.getDeviceUse(fromMonth, toMonth)
+    val riskManagementByProvider = statsSummaryRepository.getRiskManagement(fromMonth, toMonth)
+    val schedulingByProvider = statsSummaryRepository.getScheduling()
+    val linksByProvider = statsSummaryRepository.getLinkStatus(fromMonth, toMonth)
+    val additionalQuestionsByProvider = statsSummaryRepository.getAdditionalQuestions(fromMonth, toMonth)
 
     val baseTotal = allRows.first().let {
       StatsTotalsDto(
@@ -229,6 +296,10 @@ class StatsService(
         completionDays = completionDaysByProvider[null] ?: CompletionDays(),
         deviceUse = deviceUseByProvider[null] ?: DeviceUse(),
         checkinActivity = activityByProvider[null] ?: CheckinActivityStats(),
+        riskManagement = riskManagementByProvider[null] ?: RiskManagementStats(),
+        scheduling = schedulingByProvider[null] ?: SchedulingStats(),
+        links = linksByProvider[null] ?: LinkStats(),
+        additionalQuestions = additionalQuestionsByProvider[null] ?: AdditionalQuestionStats(),
       )
     }
 
@@ -247,6 +318,10 @@ class StatsService(
         completionDays = completionDaysByProvider[row.providerCode] ?: CompletionDays(),
         deviceUse = deviceUseByProvider[row.providerCode] ?: DeviceUse(),
         checkinActivity = activityByProvider[row.providerCode] ?: CheckinActivityStats(),
+        riskManagement = riskManagementByProvider[row.providerCode] ?: RiskManagementStats(),
+        scheduling = schedulingByProvider[row.providerCode] ?: SchedulingStats(),
+        links = linksByProvider[row.providerCode] ?: LinkStats(),
+        additionalQuestions = additionalQuestionsByProvider[row.providerCode] ?: AdditionalQuestionStats(),
       )
     }
 
