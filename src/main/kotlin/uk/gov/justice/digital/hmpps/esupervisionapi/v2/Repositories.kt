@@ -1038,7 +1038,7 @@ class StatsSummaryRepository(
    * Cached (on fromMonth/toMonth) - TTL 6h
    */
   @Cacheable("stats.practitioner-task-times")
-  fun getPractitionerTaskTimes(fromMonth: LocalDate, toMonth: LocalDate): Map<String, PractitionerTaskTimes> {
+  fun getPractitionerTaskTimes(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, PractitionerTaskTimes> {
     require(fromMonth.isBefore(toMonth))
 
     val registerSql = """
@@ -1049,13 +1049,13 @@ class StatsSummaryRepository(
         JOIN offender_v2 o ON o.crn = e.crn
         JOIN LATERAL (
           SELECT started_at FROM offender_setup_v2
-          WHERE offender_id = o.id AND started_at IS NOT NULL AND started_at <= e.occurred_at
-          ORDER BY started_at DESC
+          WHERE offender_id = o.id AND created_at <= e.occurred_at
+          ORDER BY created_at DESC, id DESC
           LIMIT 1
         ) s ON TRUE
         WHERE e.event_type = 'SETUP_COMPLETED'
-          AND e.occurred_at >= ?
-          AND e.occurred_at < ?
+          AND e.occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
           AND e.provider_code <> 'XXX'
           AND e.provider_code IS NOT NULL
       ) setups
@@ -1068,7 +1068,7 @@ class StatsSummaryRepository(
       fromMonth,
       toMonth,
       MAX_REGISTRATION_HOURS,
-    ).toStatsMap()
+    ).toMap()
 
     val reviewSql = """
       SELECT
@@ -1078,8 +1078,8 @@ class StatsSummaryRepository(
         AVG(review_duration_hours) AS avg_review_duration
       FROM event_audit_log_v2
       WHERE event_type = 'CHECKIN_REVIEWED'
-        AND occurred_at >= ?
-        AND occurred_at < ?
+        AND occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+        AND occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
         AND provider_code <> 'XXX'
         AND provider_code IS NOT NULL
       GROUP BY GROUPING SETS ((), (provider_code))
@@ -1094,7 +1094,7 @@ class StatsSummaryRepository(
       },
       fromMonth,
       toMonth,
-    ).toStatsMap()
+    ).toMap()
 
     return (registerByProvider.keys + reviewByProvider.keys).associateWith { provider ->
       PractitionerTaskTimes(
@@ -1108,12 +1108,12 @@ class StatsSummaryRepository(
   /**
    * Completed check-ins by the day they were submitted: day 1 is the due date (when the check-in window opens),
    * then the following two days (the submission window is 72h). Submissions outside days 1-3 should not happen and
-   * are ignored, so the three days always make up the whole. Keyed by provider code (or "ALL").
+   * are ignored, so the three days always make up the whole. Keyed by provider code (null for the total).
    *
    * Cached (on fromMonth/toMonth) - TTL 6h
    */
   @Cacheable("stats.completion-days")
-  fun getCompletionDays(fromMonth: LocalDate, toMonth: LocalDate): Map<String, CompletionDays> {
+  fun getCompletionDays(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, CompletionDays> {
     require(fromMonth.isBefore(toMonth))
     val sql = """
       SELECT
@@ -1127,8 +1127,8 @@ class StatsSummaryRepository(
         SELECT provider_code, ((occurred_at AT TIME ZONE 'Europe/London')::date - checkin_due_date + 1) AS day
         FROM event_audit_log_v2
         WHERE event_type = 'CHECKIN_SUBMITTED'
-          AND occurred_at >= ?
-          AND occurred_at < ?
+          AND occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
           AND checkin_due_date IS NOT NULL
           AND provider_code <> 'XXX'
           AND provider_code IS NOT NULL
@@ -1147,17 +1147,17 @@ class StatsSummaryRepository(
       },
       fromMonth,
       toMonth,
-    ).toStatsMap()
+    ).toMap()
   }
 
   /**
    * Completed check-ins by the device used, as reported by the check-in UI in the survey (`device.deviceType`).
-   * Check-ins without a recognised device type count as data missing. Keyed by provider code (or "ALL").
+   * Check-ins without a recognised device type count as data missing. Keyed by provider code (null for the total).
    *
    * Cached (on fromMonth/toMonth) - TTL 6h
    */
   @Cacheable("stats.device-use")
-  fun getDeviceUse(fromMonth: LocalDate, toMonth: LocalDate): Map<String, DeviceUse> {
+  fun getDeviceUse(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, DeviceUse> {
     require(fromMonth.isBefore(toMonth))
     val sql = """
       SELECT
@@ -1172,8 +1172,8 @@ class StatsSummaryRepository(
         FROM event_audit_log_v2 e
         JOIN offender_checkin_v2 c ON c.uuid = e.checkin_uuid
         WHERE e.event_type = 'CHECKIN_SUBMITTED'
-          AND e.occurred_at >= ?
-          AND e.occurred_at < ?
+          AND e.occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
           AND e.provider_code <> 'XXX'
           AND e.provider_code IS NOT NULL
       ) submissions
@@ -1191,20 +1191,15 @@ class StatsSummaryRepository(
       },
       fromMonth,
       toMonth,
-    ).toStatsMap()
+    ).toMap()
   }
 
   private companion object {
     /** Setups that take longer than this between starting and completing are ignored for the registration time, as they were most likely abandoned and resumed. */
     const val MAX_REGISTRATION_HOURS = 24
 
-    /**
-     * Key of a GROUPING SETS ((), (provider_code)) row: "ALL" for the total. A real provider whose code is "ALL"
-     * would clash with the total, so such provider rows get a null key and are dropped by [toStatsMap].
-     */
-    private fun ResultSet.statsKey(): String? = if (getInt("is_total") == 1) "ALL" else getString("provider_code").takeUnless { it == "ALL" }
-
-    private fun <T> List<Pair<String?, T>>.toStatsMap(): Map<String, T> = mapNotNull { (key, value) -> key?.let { it to value } }.toMap()
+    /** Key of a GROUPING SETS ((), (provider_code)) row: null for the total, otherwise the provider code. */
+    private fun ResultSet.statsKey(): String? = if (getInt("is_total") == 1) null else getString("provider_code")
 
     /**
      * Submissions whose start->submit gap exceeds this many hours are counted as delayed (the offender starting check-in,

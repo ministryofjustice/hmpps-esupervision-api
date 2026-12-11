@@ -225,9 +225,9 @@ class StatsService(
         medianHoursToComplete = allDistribution?.medianHoursToComplete ?: 0.0,
         p90HoursToComplete = allDistribution?.p90HoursToComplete ?: 0.0,
         delayedSubmissions = allDistribution?.delayedSubmissions ?: 0,
-        taskTimes = taskTimesByProvider["ALL"] ?: PractitionerTaskTimes(),
-        completionDays = completionDaysByProvider["ALL"] ?: CompletionDays(),
-        deviceUse = deviceUseByProvider["ALL"] ?: DeviceUse(),
+        taskTimes = taskTimesByProvider[null] ?: PractitionerTaskTimes(),
+        completionDays = completionDaysByProvider[null] ?: CompletionDays(),
+        deviceUse = deviceUseByProvider[null] ?: DeviceUse(),
         checkinActivity = activityByProvider[null] ?: CheckinActivityStats(),
       )
     }
@@ -246,7 +246,7 @@ class StatsService(
         taskTimes = taskTimesByProvider[row.providerCode] ?: PractitionerTaskTimes(),
         completionDays = completionDaysByProvider[row.providerCode] ?: CompletionDays(),
         deviceUse = deviceUseByProvider[row.providerCode] ?: DeviceUse(),
-        checkinActivity = activityByProvider[row.providerCode.takeUnless { it == "ALL" }] ?: CheckinActivityStats(),
+        checkinActivity = activityByProvider[row.providerCode] ?: CheckinActivityStats(),
       )
     }
 

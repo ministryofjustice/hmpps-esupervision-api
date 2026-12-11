@@ -49,7 +49,7 @@ class DashboardTimingAndDeviceStatsIT : IntegrationTestBase() {
     assertEquals(0.2, times.getValue("N03").avgHoursToReview!!, 0.001)
     assertNull(times.getValue("N04").avgHoursToRegister)
     assertEquals(10.0, times.getValue("N04").avgHoursFromSubmissionToReview!!, 0.001)
-    assertEquals(16.0 / 3, times.getValue("ALL").avgHoursFromSubmissionToReview!!, 0.001)
+    assertEquals(16.0 / 3, times.getValue(null).avgHoursFromSubmissionToReview!!, 0.001)
   }
 
   @Test
@@ -62,14 +62,14 @@ class DashboardTimingAndDeviceStatsIT : IntegrationTestBase() {
     val days = statsSummaryRepository.getCompletionDays(from, to)
 
     assertEquals(CompletionDays(day1 = 2, day2 = 1, day3 = 0, totalCompleted = 3), days.getValue("N03"))
-    assertEquals(CompletionDays(day1 = 2, day2 = 1, day3 = 1, totalCompleted = 4), days.getValue("ALL"))
-    assertEquals(0.5, days.getValue("ALL").pct(2), 0.001)
+    assertEquals(CompletionDays(day1 = 2, day2 = 1, day3 = 1, totalCompleted = 4), days.getValue(null))
+    assertEquals(0.5, days.getValue(null).pct(2), 0.001)
 
     val devices = statsSummaryRepository.getDeviceUse(from, to)
 
     assertEquals(DeviceUse(smartphone = 1, tablet = 1, desktopOrLaptop = 1, dataMissing = 0), devices.getValue("N03"))
-    assertEquals(DeviceUse(smartphone = 1, tablet = 1, desktopOrLaptop = 1, dataMissing = 1), devices.getValue("ALL"))
-    assertEquals(0.25, devices.getValue("ALL").percentages().getValue("dataMissing"), 0.001)
+    assertEquals(DeviceUse(smartphone = 1, tablet = 1, desktopOrLaptop = 1, dataMissing = 1), devices.getValue(null))
+    assertEquals(0.25, devices.getValue(null).percentages().getValue("dataMissing"), 0.001)
   }
 
   @Test
@@ -92,8 +92,39 @@ class DashboardTimingAndDeviceStatsIT : IntegrationTestBase() {
     submitted("N03", due = "2026-11-10", at = "2026-11-10T13:00:00Z", device = "Smartphone")
     submitted("ALL", due = "2026-11-10", at = "2026-11-10T14:00:00Z", device = "Tablet")
 
-    assertEquals(3L, statsSummaryRepository.getCompletionDays(from, wideTo).getValue("ALL").totalCompleted)
-    assertEquals(3L, statsSummaryRepository.getDeviceUse(from, wideTo).getValue("ALL").let { it.smartphone + it.tablet })
+    val days = statsSummaryRepository.getCompletionDays(from, wideTo)
+    val devices = statsSummaryRepository.getDeviceUse(from, wideTo)
+
+    assertEquals(3L, days.getValue(null).totalCompleted)
+    assertEquals(1L, days.getValue("ALL").totalCompleted)
+    assertEquals(2L, days.getValue("N03").totalCompleted)
+    assertEquals(DeviceUse(smartphone = 2, tablet = 1), devices.getValue(null))
+    assertEquals(DeviceUse(tablet = 1), devices.getValue("ALL"))
+  }
+
+  @Test
+  fun `registration time is not taken from an earlier attempt when the latest setup has no start time`() {
+    val retryTo = to.plusDays(3)
+    setupCompleted("T000010", "2026-11-08T08:50:00Z", "2026-11-08T10:30:00Z")
+    retrySetup("T000010", createdAt = "2026-11-08T10:00:00Z", startedAt = null)
+
+    assertNull(statsSummaryRepository.getPractitionerTaskTimes(from, retryTo)[null]?.avgHoursToRegister)
+  }
+
+  @Test
+  fun `month bounds are London time, so an event just after midnight in BST belongs to that month`() {
+    val may = LocalDate.of(2026, 5, 1)
+    val june = LocalDate.of(2026, 6, 1)
+    submitted("N03", due = "2026-05-01", at = "2026-04-30T23:30:00Z", device = "Tablet")
+    submitted("N03", due = "2026-05-31", at = "2026-05-31T23:30:00Z", device = "Tablet")
+    setupCompleted("T000011", "2026-04-30T23:00:00Z", "2026-04-30T23:30:00Z")
+    reviewed("N03", timeToReview = 2.0, reviewDuration = 0.5, at = "2026-04-30T23:30:00Z")
+
+    assertEquals(CompletionDays(day1 = 1, totalCompleted = 1), statsSummaryRepository.getCompletionDays(may, june).getValue(null))
+    assertEquals(DeviceUse(tablet = 1), statsSummaryRepository.getDeviceUse(may, june).getValue(null))
+    val times = statsSummaryRepository.getPractitionerTaskTimes(may, june).getValue(null)
+    assertEquals(0.5, times.avgHoursToRegister!!, 0.001)
+    assertEquals(2.0, times.avgHoursFromSubmissionToReview!!, 0.001)
   }
 
   @Test
@@ -101,9 +132,9 @@ class DashboardTimingAndDeviceStatsIT : IntegrationTestBase() {
     val emptyFrom = LocalDate.of(2020, 1, 1)
     val emptyTo = LocalDate.of(2020, 2, 1)
 
-    assertNull(statsSummaryRepository.getPractitionerTaskTimes(emptyFrom, emptyTo)["ALL"]?.avgHoursToReview)
-    assertEquals(0L, statsSummaryRepository.getCompletionDays(emptyFrom, emptyTo)["ALL"]?.totalCompleted ?: 0L)
-    assertEquals(0L, statsSummaryRepository.getDeviceUse(emptyFrom, emptyTo)["ALL"]?.smartphone ?: 0L)
+    assertNull(statsSummaryRepository.getPractitionerTaskTimes(emptyFrom, emptyTo)[null]?.avgHoursToReview)
+    assertEquals(0L, statsSummaryRepository.getCompletionDays(emptyFrom, emptyTo)[null]?.totalCompleted ?: 0L)
+    assertEquals(0L, statsSummaryRepository.getDeviceUse(emptyFrom, emptyTo)[null]?.smartphone ?: 0L)
   }
 
   private fun createOffender(crn: String): Long {
@@ -122,9 +153,11 @@ class DashboardTimingAndDeviceStatsIT : IntegrationTestBase() {
   private fun setupCompleted(crn: String, startedAt: String?, completedAt: String) {
     val offenderId = createOffender(crn)
     jdbcTemplate.update(
-      "INSERT INTO offender_setup_v2 (uuid, offender_id, practitioner_id, created_at, started_at) VALUES (?, ?, 'P1', now(), ?::timestamptz)",
+      "INSERT INTO offender_setup_v2 (uuid, offender_id, practitioner_id, created_at, started_at) VALUES (?, ?, 'P1', COALESCE(?::timestamptz, ?::timestamptz - interval '1 minute'), ?::timestamptz)",
       UUID.randomUUID(),
       offenderId,
+      startedAt,
+      completedAt,
       startedAt,
     )
     jdbcTemplate.update(
@@ -137,12 +170,23 @@ class DashboardTimingAndDeviceStatsIT : IntegrationTestBase() {
     )
   }
 
-  private fun reviewed(provider: String, timeToReview: Double, reviewDuration: Double) {
+  private fun retrySetup(crn: String, createdAt: String, startedAt: String?) {
+    jdbcTemplate.update(
+      "INSERT INTO offender_setup_v2 (uuid, offender_id, practitioner_id, created_at, started_at) VALUES (?, ?, 'P1', ?::timestamptz, ?::timestamptz)",
+      UUID.randomUUID(),
+      createOffender(crn),
+      createdAt,
+      startedAt,
+    )
+  }
+
+  private fun reviewed(provider: String, timeToReview: Double, reviewDuration: Double, at: String = "2026-11-15T10:00:00Z") {
     jdbcTemplate.update(
       """
       INSERT INTO event_audit_log_v2 (event_type, occurred_at, crn, practitioner_id, provider_code, provider_description, time_to_review_hours, review_duration_hours)
-      VALUES ('CHECKIN_REVIEWED', '2026-11-15T10:00:00Z', 'R000001', 'P1', ?, ?, ?, ?)
+      VALUES ('CHECKIN_REVIEWED', ?::timestamptz, 'R000001', 'P1', ?, ?, ?, ?)
       """,
+      at,
       provider,
       provider,
       timeToReview,
