@@ -30,7 +30,8 @@ class DashboardRiskSchedulingLinksQuestionsStatsIT : IntegrationTestBase() {
   @AfterEach
   fun clean() {
     jdbcTemplate.update("TRUNCATE TABLE event_audit_log_v2 RESTART IDENTITY CASCADE")
-    jdbcTemplate.update("TRUNCATE TABLE question_list_assignment, offender_checkin_v2, offender_v2 RESTART IDENTITY CASCADE")
+    // outbox_items has no foreign key, so rows for the check-ins removed here would collide with reused ids in other tests
+    jdbcTemplate.update("TRUNCATE TABLE outbox_items, question_list_assignment, offender_checkin_v2, offender_v2 RESTART IDENTITY CASCADE")
     jdbcTemplate.update("DELETE FROM question_list WHERE author = 'stats-test'")
     createdQuestions.forEach { jdbcTemplate.update("DELETE FROM question WHERE id = ?", it) }
     createdQuestions.clear()
