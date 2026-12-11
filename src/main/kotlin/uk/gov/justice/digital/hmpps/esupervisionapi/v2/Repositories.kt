@@ -25,6 +25,10 @@ import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.ExternalUserId
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.ManualIdVerificationResult
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.domain.OffenderStatus
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.question.replacePlaceholder
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.CheckinActivityStats
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.CompletionDays
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.DeviceUse
+import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.PractitionerTaskTimes
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.StatsProviderDto
 import uk.gov.justice.digital.hmpps.esupervisionapi.v2.stats.SubmitTimeDistributionDto
 import java.lang.reflect.ParameterizedType
@@ -848,6 +852,68 @@ class StatsSummaryRepository(
   private val objectMapper: tools.jackson.databind.ObjectMapper,
 ) {
   /**
+   * Counts distinct people and check-ins over the whole period. Schedule modes reflect the
+   * current verified population because the offender table stores only the latest mode.
+   */
+  fun getCheckinActivity(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, CheckinActivityStats> = jdbcTemplate.query(
+    """
+    WITH activity AS (
+      SELECT COALESCE(e.provider_code, prior.provider_code) AS provider_code,
+             e.crn, e.checkin_uuid, e.event_type, NULL AS checkin_mode
+      FROM event_audit_log_v2 e
+      LEFT JOIN LATERAL (
+        SELECT p.provider_code
+        FROM event_audit_log_v2 p
+        WHERE e.provider_code IS NULL AND p.crn = e.crn AND p.provider_code IS NOT NULL
+          AND p.occurred_at <= e.occurred_at
+        ORDER BY p.occurred_at DESC, p.id DESC
+        LIMIT 1
+      ) prior ON TRUE
+      WHERE e.occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+        AND e.occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+        AND e.event_type IN (
+          'CHECKIN_CANCELLED', 'OFFENDER_DEACTIVATED', 'OFFENDER_REACTIVATED',
+          'OFFENDER_AUTO_DEACTIVATED_CONTACT_SUSPENDED', 'OFFENDER_AUTO_DEACTIVATED_NO_ACTIVE_EVENTS',
+          'OFFENDER_AUTO_DEACTIVATED_SELECTED_EVENT_NO_LONGER_ACTIVE', 'OFFENDER_AUTO_DEACTIVATED_INELIGIBLE'
+        )
+      UNION ALL
+      SELECT latest.provider_code, o.crn, NULL, NULL, CAST(o.checkin_mode AS TEXT)
+      FROM offender_v2 o
+      JOIN LATERAL (
+        SELECT e.provider_code
+        FROM event_audit_log_v2 e
+        WHERE e.crn = o.crn AND e.provider_code IS NOT NULL
+        ORDER BY e.occurred_at DESC, e.id DESC
+        LIMIT 1
+      ) latest ON TRUE
+      WHERE o.status = 'VERIFIED'
+    )
+    SELECT provider_code,
+           COUNT(DISTINCT checkin_uuid) FILTER (WHERE event_type = 'CHECKIN_CANCELLED') AS cancelled,
+           COUNT(DISTINCT crn) FILTER (WHERE event_type LIKE 'OFFENDER_AUTO_DEACTIVATED_%') AS automatically_stopped,
+           COUNT(DISTINCT crn) FILTER (WHERE event_type = 'OFFENDER_DEACTIVATED') AS practitioner_stopped,
+           COUNT(DISTINCT crn) FILTER (WHERE event_type = 'OFFENDER_REACTIVATED') AS restarted,
+           COUNT(DISTINCT crn) FILTER (WHERE checkin_mode = 'SCHEDULED') AS recurring,
+           COUNT(DISTINCT crn) FILTER (WHERE checkin_mode = 'AD_HOC') AS ad_hoc
+    FROM activity
+    WHERE provider_code <> 'XXX'
+    GROUP BY GROUPING SETS ((provider_code), ())
+    """,
+    { rs, _ ->
+      rs.getString("provider_code") to CheckinActivityStats(
+        checkinsCancelledByPractitioner = rs.getLong("cancelled"),
+        peopleAutomaticallyStopped = rs.getLong("automatically_stopped"),
+        peopleStoppedByPractitioner = rs.getLong("practitioner_stopped"),
+        peopleRestartedByPractitioner = rs.getLong("restarted"),
+        peopleOnRecurringCheckins = rs.getLong("recurring"),
+        peopleOnAdHocCheckins = rs.getLong("ad_hoc"),
+      )
+    },
+    fromMonth,
+    toMonth,
+  ).toMap()
+
+  /**
    * @param fromMonth inclusive
    * @param toMonth exclusive
    */
@@ -962,7 +1028,179 @@ class StatsSummaryRepository(
     )
   }
 
+  /**
+   * Average practitioner task times, keyed by provider code (or "ALL"):
+   * - registering a person: setup start -> SETUP_COMPLETED. Setups without a (plausible) start time are ignored
+   * - submission -> review started, and review started -> reviewed, from CHECKIN_REVIEWED events
+   *
+   * A value is null when there is no data for it.
+   *
+   * Cached (on fromMonth/toMonth) - TTL 6h
+   */
+  @Cacheable("stats.practitioner-task-times")
+  fun getPractitionerTaskTimes(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, PractitionerTaskTimes> {
+    require(fromMonth.isBefore(toMonth))
+
+    val registerSql = """
+      SELECT COALESCE(provider_code, 'ALL') AS provider_code, GROUPING(provider_code) AS is_total, AVG(hours) AS avg_hours
+      FROM (
+        SELECT e.provider_code, EXTRACT(EPOCH FROM (e.occurred_at - s.started_at)) / 3600.0 AS hours
+        FROM event_audit_log_v2 e
+        JOIN offender_v2 o ON o.crn = e.crn
+        JOIN LATERAL (
+          SELECT started_at FROM offender_setup_v2
+          WHERE offender_id = o.id AND created_at <= e.occurred_at
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1
+        ) s ON TRUE
+        WHERE e.event_type = 'SETUP_COMPLETED'
+          AND e.occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.provider_code <> 'XXX'
+          AND e.provider_code IS NOT NULL
+      ) setups
+      WHERE hours > 0 AND hours <= ?
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    val registerByProvider = jdbcTemplate.query(
+      registerSql,
+      { rs, _ -> rs.statsKey() to rs.getBigDecimal("avg_hours")?.toDouble() },
+      fromMonth,
+      toMonth,
+      MAX_REGISTRATION_HOURS,
+    ).toMap()
+
+    val reviewSql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
+        AVG(time_to_review_hours) AS avg_submission_to_review,
+        AVG(review_duration_hours) AS avg_review_duration
+      FROM event_audit_log_v2
+      WHERE event_type = 'CHECKIN_REVIEWED'
+        AND occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+        AND occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+        AND provider_code <> 'XXX'
+        AND provider_code IS NOT NULL
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    val reviewByProvider = jdbcTemplate.query(
+      reviewSql,
+      { rs, _ ->
+        rs.statsKey() to Pair(
+          rs.getBigDecimal("avg_submission_to_review")?.toDouble(),
+          rs.getBigDecimal("avg_review_duration")?.toDouble(),
+        )
+      },
+      fromMonth,
+      toMonth,
+    ).toMap()
+
+    return (registerByProvider.keys + reviewByProvider.keys).associateWith { provider ->
+      PractitionerTaskTimes(
+        avgHoursToRegister = registerByProvider[provider],
+        avgHoursFromSubmissionToReview = reviewByProvider[provider]?.first,
+        avgHoursToReview = reviewByProvider[provider]?.second,
+      )
+    }
+  }
+
+  /**
+   * Completed check-ins by the day they were submitted: day 1 is the due date (when the check-in window opens),
+   * then the following two days (the submission window is 72h). Submissions outside days 1-3 should not happen and
+   * are ignored, so the three days always make up the whole. Keyed by provider code (null for the total).
+   *
+   * Cached (on fromMonth/toMonth) - TTL 6h
+   */
+  @Cacheable("stats.completion-days")
+  fun getCompletionDays(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, CompletionDays> {
+    require(fromMonth.isBefore(toMonth))
+    val sql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
+        COUNT(*) FILTER (WHERE day = 1) AS day1,
+        COUNT(*) FILTER (WHERE day = 2) AS day2,
+        COUNT(*) FILTER (WHERE day = 3) AS day3,
+        COUNT(*) FILTER (WHERE day BETWEEN 1 AND 3) AS total_completed
+      FROM (
+        SELECT provider_code, ((occurred_at AT TIME ZONE 'Europe/London')::date - checkin_due_date + 1) AS day
+        FROM event_audit_log_v2
+        WHERE event_type = 'CHECKIN_SUBMITTED'
+          AND occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND checkin_due_date IS NOT NULL
+          AND provider_code <> 'XXX'
+          AND provider_code IS NOT NULL
+      ) submissions
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    return jdbcTemplate.query(
+      sql,
+      { rs, _ ->
+        rs.statsKey() to CompletionDays(
+          day1 = rs.getLong("day1"),
+          day2 = rs.getLong("day2"),
+          day3 = rs.getLong("day3"),
+          totalCompleted = rs.getLong("total_completed"),
+        )
+      },
+      fromMonth,
+      toMonth,
+    ).toMap()
+  }
+
+  /**
+   * Completed check-ins by the device used, as reported by the check-in UI in the survey (`device.deviceType`).
+   * Check-ins without a recognised device type count as data missing. Keyed by provider code (null for the total).
+   *
+   * Cached (on fromMonth/toMonth) - TTL 6h
+   */
+  @Cacheable("stats.device-use")
+  fun getDeviceUse(fromMonth: LocalDate, toMonth: LocalDate): Map<String?, DeviceUse> {
+    require(fromMonth.isBefore(toMonth))
+    val sql = """
+      SELECT
+        COALESCE(provider_code, 'ALL') AS provider_code,
+        GROUPING(provider_code) AS is_total,
+        COUNT(*) FILTER (WHERE device_type = 'Smartphone') AS smartphone,
+        COUNT(*) FILTER (WHERE device_type = 'Tablet') AS tablet,
+        COUNT(*) FILTER (WHERE device_type = 'Desktop/Laptop') AS desktop_or_laptop,
+        COUNT(*) FILTER (WHERE device_type IS NULL OR device_type NOT IN ('Smartphone', 'Tablet', 'Desktop/Laptop')) AS data_missing
+      FROM (
+        SELECT e.provider_code, c.survey_response -> 'device' ->> 'deviceType' AS device_type
+        FROM event_audit_log_v2 e
+        JOIN offender_checkin_v2 c ON c.uuid = e.checkin_uuid
+        WHERE e.event_type = 'CHECKIN_SUBMITTED'
+          AND e.occurred_at >= (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.occurred_at < (CAST(? AS TIMESTAMP) AT TIME ZONE 'Europe/London')
+          AND e.provider_code <> 'XXX'
+          AND e.provider_code IS NOT NULL
+      ) submissions
+      GROUP BY GROUPING SETS ((), (provider_code))
+    """.trimIndent()
+    return jdbcTemplate.query(
+      sql,
+      { rs, _ ->
+        rs.statsKey() to DeviceUse(
+          smartphone = rs.getLong("smartphone"),
+          tablet = rs.getLong("tablet"),
+          desktopOrLaptop = rs.getLong("desktop_or_laptop"),
+          dataMissing = rs.getLong("data_missing"),
+        )
+      },
+      fromMonth,
+      toMonth,
+    ).toMap()
+  }
+
   private companion object {
+    /** Setups that take longer than this between starting and completing are ignored for the registration time, as they were most likely abandoned and resumed. */
+    const val MAX_REGISTRATION_HOURS = 24
+
+    /** Key of a GROUPING SETS ((), (provider_code)) row: null for the total, otherwise the provider code. */
+    private fun ResultSet.statsKey(): String? = if (getInt("is_total") == 1) null else getString("provider_code")
+
     /**
      * Submissions whose start->submit gap exceeds this many hours are counted as delayed (the offender starting check-in,
      * validated their identity then submitted much later), and should not contribute to the average time to complete a check-in.

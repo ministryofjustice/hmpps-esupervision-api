@@ -141,3 +141,6 @@ unresolved.txt
 
 # Jars copied to the repo root for local docker builds
 /*.jar
+
+# Personal local-run helper scripts
+/scripts/local/
