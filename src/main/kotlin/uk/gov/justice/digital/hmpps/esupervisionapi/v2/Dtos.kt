@@ -481,6 +481,9 @@ private val versionToFlaggingFn = mapOf<String, (SurveyContents) -> List<String>
   SurveyVersion.V20260416Questions.version to { flaggedFor20250710pilot(it) },
 )
 
+/** Survey versions that have flagging logic, for the dashboard stats to count flagged check-ins. */
+internal val flaggableSurveyVersions: Set<String> get() = versionToFlaggingFn.keys
+
 /**
  * Flagging logic for the pre-pilot and pilot version of survey
  */

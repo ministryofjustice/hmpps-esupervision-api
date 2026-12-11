@@ -57,5 +57,11 @@ class StatsIntegrationTest : IntegrationTestBase() {
       .jsonPath("$.total.pctPeopleRestartedByPractitioner").isEqualTo(0.0)
       .jsonPath("$.total.peopleOnRecurringCheckins").exists()
       .jsonPath("$.total.peopleOnAdHocCheckins").exists()
+      .jsonPath("$.total.riskManagementHelpCounts.yes").isEqualTo(0)
+      .jsonPath("$.total.checkinsNeedingAttention").isEqualTo(0)
+      .jsonPath("$.total.scheduledWeekly").isEqualTo(0)
+      .jsonPath("$.total.linksSent").isEqualTo(0)
+      .jsonPath("$.total.withAdditionalQuestions").isEqualTo(0)
+      .jsonPath("$.total.onlyFillInTheBlankQuestions").isEqualTo(0)
   }
 }

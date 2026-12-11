@@ -160,4 +160,45 @@ class StatsServiceTest {
     assertEquals(1L, allProvider.checkinActivity.checkinsCancelledByPractitioner)
     assertEquals(CheckinActivityStats(), result.providers.first { it.providerCode == "N03" }.checkinActivity)
   }
+
+  @Test
+  fun `risk, scheduling, link and question stats are attached to the total and the matching provider`() {
+    val from = LocalDate.parse("2026-11-01")
+    val to = LocalDate.parse("2026-12-01")
+    whenever(statsSummaryRepository.getSummary(from, to, "ALL")).thenReturn(listOf(summaryRow("ALL")))
+    whenever(statsSummaryRepository.getSummary(from, to, "PROVIDER")).thenReturn(listOf(summaryRow("N07"), summaryRow("N03")))
+    whenever(statsSummaryRepository.getFeedbackSummary(from, to)).thenReturn(
+      TotalFeedbackSummary(0, emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap()),
+    )
+    whenever(statsSummaryRepository.getSubmitTimeDistribution(any(), any())).thenReturn(emptyList())
+    whenever(statsSummaryRepository.getRiskManagement(from, to)).thenReturn(
+      mapOf(null to RiskManagementStats(submitted = 10, helpYes = 5), "N07" to RiskManagementStats(submitted = 4, helpYes = 1)),
+    )
+    whenever(statsSummaryRepository.getScheduling()).thenReturn(
+      mapOf(null to SchedulingStats(weekly = 7), "N07" to SchedulingStats(weekly = 3)),
+    )
+    whenever(statsSummaryRepository.getLinkStatus(from, to)).thenReturn(
+      mapOf(null to LinkStats(total = 8, delivered = 6), "N07" to LinkStats(total = 2, delivered = 1)),
+    )
+    whenever(statsSummaryRepository.getAdditionalQuestions(from, to)).thenReturn(
+      mapOf(null to AdditionalQuestionStats(total = 6, withoutQuestions = 2), "N07" to AdditionalQuestionStats(total = 3, withoutQuestions = 3)),
+    )
+
+    val result = service.getStatsForMonths(from, to)
+    val n07 = result.providers.first { it.providerCode == "N07" }
+    val n03 = result.providers.first { it.providerCode == "N03" }
+
+    assertEquals(RiskManagementStats(submitted = 10, helpYes = 5), result.total.riskManagement)
+    assertEquals(SchedulingStats(weekly = 7), result.total.scheduling)
+    assertEquals(LinkStats(total = 8, delivered = 6), result.total.links)
+    assertEquals(4L, result.total.additionalQuestions.withQuestions)
+    assertEquals(RiskManagementStats(submitted = 4, helpYes = 1), n07.riskManagement)
+    assertEquals(SchedulingStats(weekly = 3), n07.scheduling)
+    assertEquals(LinkStats(total = 2, delivered = 1), n07.links)
+    assertEquals(0L, n07.additionalQuestions.withQuestions)
+    assertEquals(RiskManagementStats(), n03.riskManagement)
+    assertEquals(SchedulingStats(), n03.scheduling)
+    assertEquals(LinkStats(), n03.links)
+    assertEquals(AdditionalQuestionStats(), n03.additionalQuestions)
+  }
 }
