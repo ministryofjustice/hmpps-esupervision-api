@@ -15,6 +15,14 @@ configurations {
   testImplementation { exclude(group = "org.junit.vintage") }
 }
 
+// The Boot BOM manages these at versions Snyk flags. Override ahead of the BOM until it catches up,
+// then remove the override.
+// Netty 4.2.20.Final: CVE-2026-147430, CVE-2026-147408, CVE-2026-147414 (netty-codec-http3) and
+// CVE-2026-147412 (netty-codec-classes-quic), fixed in 4.2.22.Final.
+extra["netty.version"] = "4.2.22.Final"
+// OpenTelemetry API 1.65.0: CVE-2026-118259 (ReDoS), fixed in 1.67.0.
+extra["opentelemetry.version"] = "1.67.0"
+
 dependencies {
   implementation("uk.gov.justice.service.hmpps:hmpps-kotlin-spring-boot-starter:2.5.0")
   implementation("org.springframework.boot:spring-boot-starter-webflux")
