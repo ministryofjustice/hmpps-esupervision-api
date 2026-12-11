@@ -371,6 +371,30 @@ class MonthlyStatsRefreshJobIT : IntegrationTestBase() {
   }
 
   @Test
+  fun `share of sign ups uses the same as-of month as the totals when the range has no activity`() {
+    jdbcTemplate.update(
+      """
+      INSERT INTO event_audit_log_v2 (id, event_type, occurred_at, crn, practitioner_id, provider_code, provider_description)
+      VALUES
+        (1, 'SETUP_COMPLETED', '2026-01-05T10:00:00Z', 'X000001', 'P1', 'N03', 'Wales'),
+        (2, 'SETUP_COMPLETED', '2026-01-06T10:00:00Z', 'X000002', 'P1', 'N04', 'Midlands')
+      """,
+    )
+
+    MonthlyStatsRefreshJob(jdbcTemplate, fixedClock).refresh(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1))
+
+    val from = LocalDate.of(2026, 2, 1)
+    val to = LocalDate.of(2026, 3, 1)
+    val total = statsSummaryRepository.getSummary(from, to, "ALL").single()
+    val providers = statsSummaryRepository.getSummary(from, to, "PROVIDER")
+
+    assertEquals(2, total.totalSignedUp)
+    assertEquals(1.0, total.pctSignedUpOfTotal, 0.0001)
+    assertEquals(0.5, providers.single { it.providerCode == "N03" }.pctSignedUpOfTotal, 0.0001)
+    assertEquals(0.5, providers.single { it.providerCode == "N04" }.pctSignedUpOfTotal, 0.0001)
+  }
+
+  @Test
   fun `refresh keeps a provider that has no description`() {
     jdbcTemplate.update(
       """

@@ -74,7 +74,7 @@ BEGIN
             FROM (
                 SELECT s.total_signed_up
                 FROM stats_summary_provider_month s
-                WHERE row_type = 'ALL' AND s.month >= from_month AND s.month < to_month
+                WHERE row_type = 'ALL' AND s.month < to_month
                 ORDER BY month DESC
                 LIMIT 1
             ) s

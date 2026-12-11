@@ -307,6 +307,112 @@ class StatsResourceTest {
   }
 
   @Test
+  fun `getStats maps risk, scheduling, link and question stats with the right percentage denominators`() {
+    val risk = RiskManagementStats(
+      submitted = 10, helpYes = 5, helpNo = 2, helpNotAnswered = 1, helpDataMissing = 2,
+      checkinsNeedingAttention = 4, itemsNeedingAttention = 15, idCheckFailed = 3, livenessCheckFailed = 1,
+      photoReviewMismatch = 2, concerningImage = 1, unexpectedPerson = 1,
+    )
+    val totals = StatsTotalsDto(
+      totalSignedUp = 200, totalActiveUsers = 150, totalInactiveUsers = 50, signedUp = 200, activeUsers = 150, inactiveUsers = 50,
+      completedCheckins = 0, notCompletedOnTime = 0, avgHoursToComplete = 0.0, avgCompletedCheckinsPerPerson = 0.0,
+      pctTotalActiveUsers = 0.0, pctTotalInactiveUsers = 0.0, pctActiveUsers = 0.0, pctInactiveUsers = 0.0,
+      pctCompletedCheckins = 0.0, pctExpiredCheckins = 0.0, feedbackTotal = 0,
+      howEasyCounts = emptyMap(), howEasyPct = emptyMap(), gettingSupportCounts = emptyMap(), gettingSupportPct = emptyMap(),
+      improvementsCounts = emptyMap(), improvementsPct = emptyMap(), pctSignedUpOfTotal = 1.0, updatedAt = Instant.EPOCH,
+      riskManagement = risk,
+      scheduling = SchedulingStats(weekly = 50, everyTwoWeeks = 20, everyFourWeeks = 10, everyEightWeeks = 4),
+      links = LinkStats(total = 20, delivered = 12, failed = 6, sending = 2),
+      additionalQuestions = AdditionalQuestionStats(
+        total = 8,
+        withoutQuestions = 2,
+        withOneQuestion = 3,
+        withTwoQuestions = 2,
+        withThreeQuestions = 1,
+        onlyWriteYourOwn = 2,
+        writeYourOwnAndFillInTheBlank = 1,
+        onlyFillInTheBlank = 3,
+      ),
+    )
+    val provider = StatsProviderDto(
+      providerCode = "N07", providerDescription = "London", totalSignedUp = 100, totalActiveUsers = 80, totalInactiveUsers = 20,
+      signedUp = 100, activeUsers = 80, inactiveUsers = 20, completedCheckins = 0, notCompletedOnTime = 0,
+      avgHoursToComplete = 0.0, avgCompletedCheckinsPerPerson = 0.0, pctTotalActiveUsers = 0.0, pctTotalInactiveUsers = 0.0,
+      pctActiveUsers = 0.0, pctInactiveUsers = 0.0, pctCompletedCheckins = 0.0, pctExpiredCheckins = 0.0,
+      pctSignedUpOfTotal = 0.5, updatedAt = Instant.EPOCH,
+      riskManagement = RiskManagementStats(submitted = 4, helpYes = 1),
+      scheduling = SchedulingStats(weekly = 25),
+      links = LinkStats(total = 5, delivered = 5),
+      additionalQuestions = AdditionalQuestionStats(total = 4, withoutQuestions = 1),
+    )
+    val noResultProvider = provider.copy(
+      providerCode = "N03",
+      riskManagement = RiskManagementStats(),
+      scheduling = SchedulingStats(),
+      links = LinkStats(),
+      additionalQuestions = AdditionalQuestionStats(),
+    )
+    whenever(service.getStatsForMonths(LocalDate.parse("2026-11-01"), LocalDate.parse("2026-12-01")))
+      .thenReturn(StatsDashboardDto(total = totals, providers = listOf(provider, noResultProvider)))
+
+    val body = resource.getStats(fromMonth = "2026-11", toMonth = "2026-12").body!!
+    val total = body.total
+
+    assertEquals(mapOf("yes" to 5L, "no" to 2L, "notAnswered" to 1L, "dataMissing" to 2L), total.riskManagement.riskManagementHelpCounts)
+    assertEquals(mapOf("yes" to 0.5, "no" to 0.2, "notAnswered" to 0.1, "dataMissing" to 0.2), total.riskManagement.riskManagementHelpPct)
+    assertEquals(0.4, total.riskManagement.pctCheckinsNeedingAttention)
+    assertEquals(1.5, total.riskManagement.avgItemsNeedingAttentionPerCheckin)
+    assertEquals(0.3, total.riskManagement.pctIdCheckFailed)
+    assertEquals(0.1, total.riskManagement.pctLivenessCheckFailed)
+    assertEquals(0.2, total.riskManagement.pctPhotoReviewMismatch)
+    assertEquals(0.1, total.riskManagement.pctConcerningImage)
+    assertEquals(0.1, total.riskManagement.pctUnexpectedPerson)
+
+    // scheduling is a share of everyone signed up
+    assertEquals(50L, total.scheduling.scheduledWeekly)
+    assertEquals(0.25, total.scheduling.pctScheduledWeekly)
+    assertEquals(0.1, total.scheduling.pctScheduledEvery2Weeks)
+    assertEquals(0.05, total.scheduling.pctScheduledEvery4Weeks)
+    assertEquals(0.02, total.scheduling.pctScheduledEvery8Weeks)
+
+    assertEquals(20L, total.links.linksSent)
+    assertEquals(0.6, total.links.pctLinksDelivered)
+    assertEquals(0.3, total.links.pctLinksFailedPermanently)
+    assertEquals(0.1, total.links.pctLinksSending)
+    assertEquals(0L, total.links.linksFailedTemporarily)
+
+    assertEquals(6L, total.additionalQuestions.withAdditionalQuestions)
+    assertEquals(0.75, total.additionalQuestions.pctWithAdditionalQuestions)
+    assertEquals(0.25, total.additionalQuestions.pctWithoutAdditionalQuestions)
+    assertEquals(0.375, total.additionalQuestions.pctWithOneAdditionalQuestion)
+    assertEquals(0.25, total.additionalQuestions.pctWithTwoAdditionalQuestions)
+    assertEquals(0.125, total.additionalQuestions.pctWithThreeAdditionalQuestions)
+    assertEquals(0.25, total.additionalQuestions.pctOnlyWriteYourOwnQuestions)
+    assertEquals(0.125, total.additionalQuestions.pctWriteYourOwnAndFillInTheBlankQuestions)
+    assertEquals(0.375, total.additionalQuestions.pctOnlyFillInTheBlankQuestions)
+
+    // provider percentages use that provider's own denominators
+    val n07 = body.providers.first { it.providerCode == "N07" }
+    assertEquals(0.25, n07.riskManagement.riskManagementHelpPct.getValue("yes"))
+    assertEquals(0.25, n07.scheduling.pctScheduledWeekly)
+    assertEquals(1.0, n07.links.pctLinksDelivered)
+    assertEquals(0.75, n07.additionalQuestions.pctWithAdditionalQuestions)
+
+    // a provider with no query results maps to zeros, not nulls or errors
+    val n03 = body.providers.first { it.providerCode == "N03" }
+    assertEquals(
+      RiskManagementBlock(
+        riskManagementHelpCounts = mapOf("yes" to 0L, "no" to 0L, "notAnswered" to 0L, "dataMissing" to 0L),
+        riskManagementHelpPct = mapOf("yes" to 0.0, "no" to 0.0, "notAnswered" to 0.0, "dataMissing" to 0.0),
+      ),
+      n03.riskManagement,
+    )
+    assertEquals(SchedulingBlock(), n03.scheduling)
+    assertEquals(LinkStatusBlock(), n03.links)
+    assertEquals(AdditionalQuestionsBlock(), n03.additionalQuestions)
+  }
+
+  @Test
   fun `getStats throws when invalid month format`() {
     val ex = assertThrows(BadArgumentException::class.java) {
       resource.getStats(fromMonth = "2026/01", toMonth = "2026-01")
